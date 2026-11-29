@@ -418,7 +418,7 @@ Lib.ToggleKey = Enum.KeyCode.K
 
 local Win = Lib:CreateWindow({
 	Title = "Ro-Netrium",
-	Subtitle = "By Zaycapcay & Externimate0",
+	Subtitle = "By Zaycapcay & Externimate0 | Mini-Version Interface",
 	Tag = "MODIFICATION",                      --// nama tag
 	TagColor = Color3.fromRGB(124, 96, 255),   --// warna Midnight (ungu)
 })
