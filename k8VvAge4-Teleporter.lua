@@ -1,17 +1,28 @@
 -- ==========================================
+-- RO-NETRIUM TELEPORTER (English)
+-- Method: Plutonium underground CFrame glide
+--   • Noclip + Humanoid Physics state
+--   • RenderStepped glide @ 70.5 studs/s
+--   • Down -> slide underground -> up
+--   • NO ClickDetector, NO return trip (one-way)
+-- Destinations: Ro-netrium dropdown areas
+-- ==========================================
+
+-- ==========================================
 -- SERVICES
 -- ==========================================
 local Players = game:GetService("Players")
-local TweenService = game:GetService("TweenService")
 local TeleportService = game:GetService("TeleportService")
-local UserInputService = game:GetService("UserInputService")
 local RunService = game:GetService("RunService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local lp = Players.LocalPlayer
 
 -- ==========================================
--- FIX: DRAIN ANTRIAN REMOTE "MoveBodyPart"
+-- FIX: DRAIN "MoveBodyPart" REMOTE QUEUE
+-- The server spams this event while the character is underground /
+-- ragdolled. An empty client handler keeps the queue drained so we
+-- never hit the "events dropped" limit.
 -- ==========================================
 task.spawn(function()
 	local remote = ReplicatedStorage:FindFirstChild("MoveBodyPart")
@@ -28,7 +39,7 @@ task.spawn(function()
 end)
 
 -- ==========================================
--- DAFTAR LOKASI TELEPORT (3 Kategori)
+-- TELEPORT DESTINATIONS (3 categories)
 -- ==========================================
 local LOCATIONS = {
 	Tools = {
@@ -82,92 +93,44 @@ local OPTIONS = {
 }
 
 -- ==========================================
--- STATE & KONTROL TELEPORT
+-- TELEPORT STATE & CONTROL
 -- ==========================================
-local currentTween = nil
-local currentLoopActive = false
+local GLIDE_SPEED = 70.5          -- Plutonium glide speed (studs / second)
+local UNDERGROUND_OFFSET = 70     -- how far below start/target we slide
+local isTeleporting = false
 local noclipConnection = nil
-local selections = {
-	Tools = nil,
-	Food  = nil,
-	Other = nil,
-}
+local selections = { Tools = nil, Food = nil, Other = nil }
 
 -- ==========================================
--- FUNGSI NOCLIP
+-- CANCEL / CLEANUP (restores collision + state)
 -- ==========================================
-local function turnOnNoclip(char)
-	if noclipConnection then 
-		noclipConnection:Disconnect() 
-	end
-	noclipConnection = RunService.Stepped:Connect(function()
-		if not char or not char.Parent then return end
-		for _, part in ipairs(char:GetDescendants()) do
-			if part:IsA("BasePart") then
-				part.CanCollide = false
-			end
-		end
-	end)
-end
-
-local function turnOffNoclip(char)
+local function cancelTeleport()
+	isTeleporting = false
 	if noclipConnection then
 		noclipConnection:Disconnect()
 		noclipConnection = nil
 	end
-	if char and char.Parent then
+	local char = lp.Character
+	if char then
 		for _, part in ipairs(char:GetDescendants()) do
-			if part:IsA("BasePart") then
-				part.CanCollide = true
-			end
+			if part:IsA("BasePart") then part.CanCollide = true end
+		end
+		local hum = char:FindFirstChildOfClass("Humanoid")
+		if hum then
+			pcall(function() hum:ChangeState(Enum.HumanoidStateType.GettingUp) end)
 		end
 	end
 end
 
 -- ==========================================
--- STATE GUARD (Anti-Ragdoll / Anti spam MoveBodyPart)
+-- PLUTONIUM-STYLE GLIDE (one-way, no pickup, no return)
 -- ==========================================
-local function lockStates(hum)
-	if hum and hum.Parent then
-		pcall(function()
-			hum:SetStateEnabled(Enum.HumanoidStateType.Ragdoll, false)
-			hum:SetStateEnabled(Enum.HumanoidStateType.Physics, false)
-		end)
-	end
-end
-
-local function restoreStates(hum)
-	if hum and hum.Parent then
-		pcall(function()
-			hum:SetStateEnabled(Enum.HumanoidStateType.Ragdoll, true)
-			hum:SetStateEnabled(Enum.HumanoidStateType.Physics, true)
-		end)
-	end
-end
-
--- ==========================================
--- FUNGSI TELEPORT (Metode Turun -> Geser Bawah -> Naik)
--- ==========================================
-local function cancelTeleport()
-	if currentTween then
-		pcall(function() currentTween:Cancel() end)
-		currentTween = nil
-	end
-	if currentLoopActive then
-		currentLoopActive = false
-	end
-	local char = lp.Character
-	if char then
-		turnOffNoclip(char)
-		restoreStates(char:FindFirstChildOfClass("Humanoid"))
-	end
-end
-
 local function teleportTo(category, name)
 	if not LOCATIONS[category] or not LOCATIONS[category][name] then return end
-
-	cancelTeleport()
-	task.wait(0.1)
+	if isTeleporting then
+		notify("Teleport already in progress!", 3, "Warning")
+		return
+	end
 
 	local char = lp.Character
 	if not char then return end
@@ -175,119 +138,94 @@ local function teleportTo(category, name)
 	local hum = char:FindFirstChildOfClass("Humanoid")
 	if not hrp or not hum then return end
 
-	turnOnNoclip(char)
-	lockStates(hum)
-
-	local pos = LOCATIONS[category][name]
+	local targetPos = LOCATIONS[category][name]
 	local startPos = hrp.Position
 
-	local offsetBawah = 70
-	local safeY = startPos.Y - offsetBawah
+	-- Slide below BOTH start and target so we never clip through walls.
+	local safeY = math.min(startPos.Y, targetPos.Y) - UNDERGROUND_OFFSET
 
-	local step1 = Vector3.new(startPos.X, safeY, startPos.Z)
-	local step2 = Vector3.new(pos.X, safeY, pos.Z)
-	local step3 = pos
+	isTeleporting = true
 
-	local TWEEN_SPEED = 150
-
-	currentLoopActive = true
-	local startTime = tick()
-	local totalDuration = 15
-
-	task.spawn(function()
-		local function cleanup()
-			turnOffNoclip(char)
-			restoreStates(hum)
-			currentLoopActive = false
-			currentTween = nil
-		end
-
-		local function doTween(targetPos, minDuration)
-			if not currentLoopActive then return false end
-			if not hrp.Parent or not hum.Parent then
-				currentLoopActive = false
-				return false
+	-- Noclip while gliding (Plutonium method)
+	noclipConnection = RunService.Stepped:Connect(function()
+		if char and char.Parent then
+			for _, part in ipairs(char:GetDescendants()) do
+				if part:IsA("BasePart") then part.CanCollide = false end
 			end
-			if hum.Health <= 0 or hum:GetState() == Enum.HumanoidStateType.Dead then
-				currentLoopActive = false
-				return false
-			end
-
-			local distance = (hrp.Position - targetPos).Magnitude
-			local duration = math.max(minDuration, distance / TWEEN_SPEED)
-
-			local tweenInfo = TweenInfo.new(duration, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut)
-			currentTween = TweenService:Create(hrp, tweenInfo, {CFrame = CFrame.new(targetPos)})
-			currentTween:Play()
-
-			local tweenDone = false
-			local conn
-			conn = currentTween.Completed:Connect(function()
-				tweenDone = true
-				if conn then conn:Disconnect() end
-			end)
-
-			local waitStart = tick()
-			while not tweenDone and currentLoopActive do
-				task.wait(0.1)
-				if tick() - waitStart >= duration + 1 then break end
-			end
-			if conn then conn:Disconnect() end
-
-			return currentLoopActive
 		end
-
-		local ok1 = doTween(step1, 2.0)
-		if not ok1 then cleanup() return end
-
-		local ok2 = doTween(step2, 1.0)
-		if not ok2 then cleanup() return end
-
-		local ok3 = doTween(step3, 2.0)
-		if not ok3 then cleanup() return end
-
-		turnOffNoclip(char)
-		restoreStates(hum)
-
-		while currentLoopActive and (tick() - startTime < totalDuration) do
-			local okSpam = doTween(step3, 0.5)
-			if not okSpam then break end
-		end
-
-		cleanup()
 	end)
+
+	-- Physics state prevents ragdoll / server correction while underground
+	pcall(function() hum:ChangeState(Enum.HumanoidStateType.Physics) end)
+
+	-- Frame-by-frame CFrame glide (Plutonium method)
+	local function glideTo(destination)
+		while isTeleporting and hrp.Parent and hum.Parent and hum.Health > 0 do
+			local dt = RunService.RenderStepped:Wait()
+			if not hrp.Parent then return false end
+
+			local delta = destination - hrp.Position
+			if delta.Magnitude <= 1.5 then
+				hrp.CFrame = CFrame.new(destination)
+				return true
+			end
+
+			local step = delta.Unit * (GLIDE_SPEED * dt)
+			if step.Magnitude > delta.Magnitude then
+				hrp.CFrame = CFrame.new(destination)
+			else
+				hrp.CFrame = hrp.CFrame + step
+			end
+
+			hrp.Velocity = Vector3.zero
+			hrp.RotVelocity = Vector3.zero
+		end
+		return false
+	end
+
+	-- 1) Drop straight down at current X/Z
+	local ok1 = glideTo(Vector3.new(startPos.X, safeY, startPos.Z))
+	if not ok1 then cancelTeleport() return end
+
+	-- 2) Slide underground to target X/Z
+	local ok2 = glideTo(Vector3.new(targetPos.X, safeY, targetPos.Z))
+	if not ok2 then cancelTeleport() return end
+
+	-- 3) Rise up to the destination (STAY here, no return trip)
+	local ok3 = glideTo(targetPos)
+
+	cancelTeleport()
+	if ok3 then
+		notify("Arrived at " .. name .. "!", 3, "Success")
+	end
 end
 
 -- ==========================================
--- UI SETUP (MONKE HUB V4.1 + BLOOD MOON)
+-- UI SETUP (MONKE HUB + CRIMSON)
 -- ==========================================
--- Ganti URL ini dengan tempat kamu host Library V4.1
 local Lib = loadstring(game:HttpGet("https://raw.githubusercontent.com/NXC9UVXK/LEKz4VKd-BASERNET/refs/heads/main/Uzn2kX7R-Monke.luau"))()
 
---// Theme Blood Moon (fallback otomatis ke Crimson + accent darah kalau belum di-patch)
 Lib:SetTheme("Crimson")
 if Lib.ThemeName ~= "Crimson" then
 	Lib:SetTheme("Crimson")
 	Lib:SetAccent(Color3.fromRGB(235, 45, 65))
 end
-Lib:SetRainbow(false) --// border merah darah statis, bukan rainbow
+Lib:SetRainbow(false)
 
---// Wrapper aman notify
 local function notify(msg, dur, kind)
 	pcall(function() Lib:Notify(msg, dur, kind) end)
 end
 
---// Tombol K langsung aktif sejak awal
 Lib.ToggleKey = Enum.KeyCode.K
 
 local Win = Lib:CreateWindow({
 	Title = "Ro-Netrium",
 	Subtitle = "By Zaycapcay & Zeutron Team | Mini-Version Interface",
-    Tag = "TELEPORTER",
+	Tag = "TELEPORTER",
 	TagColor = Color3.fromRGB(255, 0, 0),
 })
 
--- Helper: bangun tab teleport untuk satu kategori
+-- Helper: build one teleport tab per category
 local function buildTeleportTab(categoryName, description)
 	local tab = Win:CreateTab(categoryName:upper())
 
@@ -318,14 +256,14 @@ local function buildTeleportTab(categoryName, description)
 				return
 			end
 			notify("Teleporting to " .. selected .. "...", 3, "Teleport")
-			teleportTo(categoryName, selected)
+			task.spawn(function() teleportTo(categoryName, selected) end)
 		end
 	})
 
 	tab:CreateButton({
 		Title = "Cancel Teleport",
 		Callback = function()
-			if currentLoopActive then
+			if isTeleporting then
 				cancelTeleport()
 				notify("Teleport cancelled", 2, "Info")
 			else
@@ -335,8 +273,9 @@ local function buildTeleportTab(categoryName, description)
 	})
 
 	tab:CreateSection("Info")
-	tab:CreateLabel("Teleporter Duration is 15 Second!")
-	tab:CreateLabel("If you cannot move, wait 15 seconds!")
+	tab:CreateLabel("Method: underground CFrame glide (70.5 studs/s).")
+	tab:CreateLabel("One-way trip: you stay at the destination (no return).")
+	tab:CreateLabel("Travel time depends on distance. Use Cancel to stop mid-travel.")
 
 	tab:CreateSection("Server")
 	tab:CreateButton({
@@ -345,9 +284,7 @@ local function buildTeleportTab(categoryName, description)
 			notify("Rejoining server...", 2, "Server")
 			cancelTeleport()
 			task.wait(0.3)
-			pcall(function()
-				TeleportService:Teleport(game.PlaceId, lp)
-			end)
+			pcall(function() TeleportService:Teleport(game.PlaceId, lp) end)
 		end
 	})
 
@@ -372,12 +309,12 @@ buildTeleportTab("Other", "8 miscellaneous item locations")
 -- ==========================================
 -- AUTO-CANCEL ON RESPAWN (safety)
 -- ==========================================
-lp.CharacterAdded:Connect(function(char)
+lp.CharacterAdded:Connect(function()
 	cancelTeleport()
 end)
 
 -- ==========================================
 -- WELCOME
 -- ==========================================
-notify("Interface loaded! Select location & click Teleport", 5, "Welcome")
+notify("Interface loaded! Select a location & click Teleport", 5, "Welcome")
 notify("Thank you for using this script!", 4, "Info")
