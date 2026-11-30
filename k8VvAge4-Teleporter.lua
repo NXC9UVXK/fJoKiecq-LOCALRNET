@@ -59,6 +59,7 @@ local LOCATIONS = {
 		["Pliers"]      = Vector3.new(459, -6, -88),
 		["Handsaw"]     = Vector3.new(459, -6, -88),
 		["Hammer"]      = Vector3.new(459, -6, -88),
+		["Pickaxe"]     = Vector3.new(140, 4, -29),
 	},
 	Food = {
 		["Hamburger"] = Vector3.new(257, 3, -601),
