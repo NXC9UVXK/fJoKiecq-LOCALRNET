@@ -9,7 +9,7 @@ local UserInputService = game:GetService("UserInputService")
 local lp = Players.LocalPlayer
 
 -- ==========================================
--- Namespaced State (CFRAME / RANDOM / HOOK terpisah)
+-- Namespaced State (CFRAME / RANDOM / HOOK / GLIDE)
 -- ==========================================
 local cframe = {
 	isWalkspeedEnabled = false,
@@ -41,6 +41,20 @@ local hookm = {
 	currentJumpPowerValue = 50,
 }
 
+--// [NEW] GLIDE / PHYSICS STATE (Plutonium method)
+local glide = {
+	isWalkspeedEnabled = false,
+	isFlyEnabled = false,
+	walkValue = 100,        -- Plutonium scale: 100 = 108 studs/s
+	flySpeed = 45,
+	walkConn = nil,
+	flyConn = nil,
+	gui = nil,
+	up = false,
+	down = false,
+	flyToggle = nil,
+}
+
 local DEFAULT_WALKSPEED = 16
 local DEFAULT_JUMPPOWER = 50
 
@@ -50,7 +64,7 @@ local hooks = {
 }
 
 -- ==========================================
--- Hook Metamethod Setup (SATU KALI, dipakai semua method)
+-- Hook Metamethod Setup (ONE TIME, shared by all methods)
 -- ==========================================
 local old_index, old_newindex
 
@@ -71,13 +85,13 @@ if hookmetamethod and checkcaller then
 end
 
 -- ==========================================
--- Sync Hooks (prioritas: HOOK > RANDOM > CFRAME)
+-- Sync Hooks (priority: HOOK > RANDOM > CFRAME)
 -- ==========================================
 local function syncHooks()
 	if hookm.isWalkspeedEnabled then
 		hooks.walkspeed = hookm.currentWalkSpeedValue
 	elseif random.isWalkspeedEnabled then
-		-- dibiarkan: loop randomization yang set nilai final tiap interval
+		-- left to the randomization loop
 	elseif cframe.isWalkspeedEnabled then
 		hooks.walkspeed = cframe.currentWalkSpeedValue
 	else
@@ -86,7 +100,7 @@ local function syncHooks()
 	if hookm.isJumpPowerEnabled then
 		hooks.jumppower = hookm.currentJumpPowerValue
 	elseif random.isJumpPowerEnabled then
-		-- dibiarkan
+		-- left to the randomization loop
 	elseif cframe.isJumpPowerEnabled then
 		hooks.jumppower = cframe.currentJumpPowerValue
 	else
@@ -163,6 +177,139 @@ local function setupCFrameWalkspeed(char)
 		end
 	end)
 end
+
+-- ==========================================
+-- [NEW] GLIDE / PHYSICS STATE (Plutonium method)
+-- ==========================================
+local setGlideFly -- forward declaration
+
+local function destroyGlideFlyGui()
+	if glide.gui then
+		pcall(function() glide.gui:Destroy() end)
+		glide.gui = nil
+	end
+	glide.up = false
+	glide.down = false
+end
+
+local function createGlideFlyGui()
+	destroyGlideFlyGui()
+	local gui = Instance.new("ScreenGui")
+	gui.Name = "GlideFlyGui"
+	gui.ResetOnSpawn = false
+	gui.Parent = lp:WaitForChild("PlayerGui")
+	glide.gui = gui
+
+	local function makeButton(text, pos, color)
+		local b = Instance.new("TextButton")
+		b.Size = UDim2.new(0, 65, 0, 65)
+		b.Position = pos
+		b.BackgroundColor3 = color or Color3.fromRGB(25, 25, 25)
+		b.TextColor3 = Color3.new(1, 1, 1)
+		b.Text = text
+		b.TextScaled = true
+		b.Font = Enum.Font.GothamBold
+		b.Parent = gui
+		Instance.new("UICorner", b).CornerRadius = UDim.new(1, 0)
+		return b
+	end
+
+	makeButton("STOP", UDim2.new(1, -90, 1, -180), Color3.fromRGB(180, 0, 0)).MouseButton1Click:Connect(function()
+		if glide.flyToggle then
+			glide.flyToggle:Set(false)
+		else
+			setGlideFly(false)
+		end
+	end)
+
+	local up = makeButton("▲", UDim2.new(1, -90, 1, -255))
+	local down = makeButton("▼", UDim2.new(1, -90, 1, -105))
+	up.MouseButton1Down:Connect(function() glide.up = true end)
+	up.MouseButton1Up:Connect(function() glide.up = false end)
+	down.MouseButton1Down:Connect(function() glide.down = true end)
+	down.MouseButton1Up:Connect(function() glide.down = false end)
+end
+
+--// Glide WalkSpeed: Heartbeat + MoveDirection (WalkSpeed property stays 16 = stealth)
+local function setupGlideWalk(char)
+	if glide.walkConn then
+		glide.walkConn:Disconnect()
+		glide.walkConn = nil
+	end
+	local hrp = char:WaitForChild("HumanoidRootPart", 5)
+	if not hrp then return end
+
+	glide.walkConn = RunService.Heartbeat:Connect(function(dt)
+		if not glide.isWalkspeedEnabled then return end
+		local hum = char:FindFirstChildOfClass("Humanoid")
+		if not hum or hum.Health <= 0 then return end
+		if hum.MoveDirection.Magnitude > 0 then
+			hrp.CFrame = hrp.CFrame + hum.MoveDirection * (glide.walkValue / 100 * 108) * dt
+		end
+	end)
+end
+
+--// Glide Fly: Physics state + RenderStepped + camera follow + mobile buttons
+setGlideFly = function(state)
+	glide.isFlyEnabled = state
+	if state then
+		local char = lp.Character
+		local hum = char and char:FindFirstChildOfClass("Humanoid")
+		if hum then
+			pcall(function() hum:ChangeState(Enum.HumanoidStateType.Physics) end)
+		end
+
+		if glide.flyConn then glide.flyConn:Disconnect() end
+		glide.flyConn = RunService.RenderStepped:Connect(function(dt)
+			if not glide.isFlyEnabled then return end
+			local c = lp.Character
+			local hrp = c and c:FindFirstChild("HumanoidRootPart")
+			local hu = c and c:FindFirstChildOfClass("Humanoid")
+			if not hrp or not hu or hu.Health <= 0 then return end
+
+			hrp.Velocity = Vector3.zero
+			hrp.RotVelocity = Vector3.zero
+
+			local move = hu.MoveDirection * (glide.flySpeed * dt)
+			local vert = (glide.up and glide.flySpeed * dt or 0) - (glide.down and glide.flySpeed * dt or 0)
+			local delta = move + Vector3.new(0, vert, 0)
+			hrp.CFrame = hrp.CFrame + delta + Vector3.new(0, 0.05, 0)
+			if delta.Magnitude > 0 then
+				workspace.CurrentCamera.CFrame = workspace.CurrentCamera.CFrame + delta
+			end
+		end)
+
+		createGlideFlyGui()
+	else
+		if glide.flyConn then glide.flyConn:Disconnect() glide.flyConn = nil end
+		destroyGlideFlyGui()
+		local hum = lp.Character and lp.Character:FindFirstChildOfClass("Humanoid")
+		if hum then
+			pcall(function() hum:ChangeState(Enum.HumanoidStateType.GettingUp) end)
+		end
+		glide.up = false
+		glide.down = false
+	end
+end
+
+--// Anti-ragdoll loop (active only while glide walk / fly is on)
+task.spawn(function()
+	while task.wait(0.1) do
+		if glide.isWalkspeedEnabled or glide.isFlyEnabled then
+			local hum = lp.Character and lp.Character:FindFirstChildOfClass("Humanoid")
+			if hum then
+				pcall(function()
+					hum:SetStateEnabled(Enum.HumanoidStateType.Ragdoll, false)
+					hum:SetStateEnabled(Enum.HumanoidStateType.FallingDown, false)
+					if hum:GetState() == Enum.HumanoidStateType.Ragdoll
+						or hum:GetState() == Enum.HumanoidStateType.FallingDown then
+						hum:ChangeState(Enum.HumanoidStateType.GettingUp)
+					end
+				end)
+			end
+		end
+	end
+end)
 
 -- ==========================================
 -- Apply Functions - CFRAME
@@ -331,20 +478,26 @@ local function cleanupAndRejoin()
 				hum.WalkSpeed = DEFAULT_WALKSPEED
 				hum.JumpPower = DEFAULT_JUMPPOWER
 				hum.UseJumpPower = false
+				pcall(function()
+					hum:SetStateEnabled(Enum.HumanoidStateType.Ragdoll, true)
+					hum:SetStateEnabled(Enum.HumanoidStateType.FallingDown, true)
+					hum:ChangeState(Enum.HumanoidStateType.GettingUp)
+				end)
 			end
 		end
 
 		hooks.walkspeed = DEFAULT_WALKSPEED
 		hooks.jumppower = DEFAULT_JUMPPOWER
 
-		if cfWalkConnection then
-			cfWalkConnection:Disconnect()
-			cfWalkConnection = nil
-		end
-		if flyConnection then
-			flyConnection:Disconnect()
-			flyConnection = nil
-		end
+		if cfWalkConnection then cfWalkConnection:Disconnect() cfWalkConnection = nil end
+		if flyConnection then flyConnection:Disconnect() flyConnection = nil end
+
+		--// [NEW] glide cleanup
+		glide.isWalkspeedEnabled = false
+		glide.isFlyEnabled = false
+		if glide.walkConn then glide.walkConn:Disconnect() glide.walkConn = nil end
+		if glide.flyConn then glide.flyConn:Disconnect() glide.flyConn = nil end
+		destroyGlideFlyGui()
 
 		task.wait(0.3)
 		TeleportService:Teleport(game.PlaceId, lp)
@@ -406,21 +559,17 @@ end)
 -- ==========================================
 -- UI SETUP (LIBRARY V4.2 • MIDNIGHT • TAG MODIFICATION)
 -- ==========================================
--- Ganti URL ini dengan tempat kamu host Library V4.2
 local Lib = loadstring(game:HttpGet("https://raw.githubusercontent.com/NXC9UVXK/LEKz4VKd-BASERNET/refs/heads/main/Uzn2kX7R-Monke.luau"))()
 
---// Theme Midnight + border accent statis (bukan rainbow)
 Lib:SetTheme("Midnight")
 Lib:SetRainbow(false)
-
---// Tombol K langsung aktif sejak awal
 Lib.ToggleKey = Enum.KeyCode.K
 
 local Win = Lib:CreateWindow({
 	Title = "Ro-Netrium",
 	Subtitle = "By Zaycapcay & Externimate0 | Mini-Version Interface",
-	Tag = "MODIFICATION",                      --// nama tag
-	TagColor = Color3.fromRGB(124, 96, 255),   --// warna Midnight (ungu)
+	Tag = "MODIFICATION",
+	TagColor = Color3.fromRGB(124, 96, 255),
 })
 
 -- ========================================================================
@@ -522,7 +671,6 @@ TabCFrame:CreateButton({
 	end
 })
 
---// [V4.2] Keybind: set Lib.ToggleKey (bukan Win:Toggle langsung)
 TabCFrame:CreateKeybind({
 	Title = "Toggle UI Key",
 	Default = Enum.KeyCode.K,
@@ -756,6 +904,77 @@ TabHook:CreateButton({
 	end
 })
 
+-- ========================================================================
+-- [NEW] TAB 4: GLIDE / PHYSICS STATE (Plutonium method)
+-- ========================================================================
+local TabGlide = Win:CreateTab("GLIDE/PHYSICS")
+
+TabGlide:CreateSection("WalkSpeed (Glide / Physics)")
+TabGlide:CreateLabel("Plutonium MoveDirection glide. WalkSpeed stays 16 (stealth). 100 = 108 studs/s.")
+
+TabGlide:CreateToggle({
+	Title = "Turn ON/OFF",
+	Default = false,
+	Callback = function(state)
+		glide.isWalkspeedEnabled = state
+		if state and (cframe.isWalkspeedEnabled or random.isWalkspeedEnabled or hookm.isWalkspeedEnabled) then
+			Lib:Notify("Disable CFrame/Random/Hook WalkSpeed first!", 4, "Warning")
+		end
+		if state then
+			local char = lp.Character
+			if char then setupGlideWalk(char) end
+			Lib:Notify("Glide WalkSpeed enabled", 3, "Glide")
+		end
+	end
+})
+
+TabGlide:CreateSlider({
+	Title = "Glide Speed Value",
+	Min = 0,
+	Max = 100,
+	Default = glide.walkValue,
+	Callback = function(value)
+		glide.walkValue = value
+	end
+})
+
+TabGlide:CreateSection("Fly (Physics State)")
+TabGlide:CreateLabel("Physics state + camera follow. Move with stick/WASD, use ▲ / ▼ / STOP buttons.")
+
+glide.flyToggle = TabGlide:CreateToggle({
+	Title = "Enable Glide Fly",
+	Default = false,
+	Callback = function(state)
+		if state and glide.isWalkspeedEnabled then
+			Lib:Notify("Disable Glide WalkSpeed before flying!", 4, "Warning")
+		end
+		setGlideFly(state)
+		if state then
+			Lib:Notify("Glide Fly enabled! Use ▲ / ▼ buttons", 3, "Glide")
+		end
+	end
+})
+
+TabGlide:CreateSlider({
+	Title = "Glide Fly Speed",
+	Min = 10,
+	Max = 200,
+	Default = glide.flySpeed,
+	Callback = function(value)
+		glide.flySpeed = value
+	end
+})
+
+TabGlide:CreateSection("Server")
+
+TabGlide:CreateButton({
+	Title = "Rejoin Server (Refresh Character)",
+	Callback = function()
+		Lib:Notify("Cleaning up & rejoining...", 3, "Rejoin")
+		cleanupAndRejoin()
+	end
+})
+
 Lib:Notify("Interface Successfully loaded!", 4, "Welcome")
 Lib:Notify("Only enable 1 method don't 2", 6, "Info")
 
@@ -777,6 +996,12 @@ local function onCharacterAdded(char)
 	setupCFrameWalkspeed(char)
 	if cframe.isFlyEnabled then
 		setupCFrameFly(char)
+	end
+
+	--// [NEW] glide re-apply
+	setupGlideWalk(char)
+	if glide.isFlyEnabled then
+		setGlideFly(true)
 	end
 
 	syncHooks()
