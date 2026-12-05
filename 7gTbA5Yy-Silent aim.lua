@@ -522,8 +522,8 @@ tab:CreateDropdown({
 })
 tab:CreateSlider({
     Title = "Max Distance (0 = Unlimited)",
-    Min = 1000,
-    Max = 5000,
+    Min = 5000,
+    Max = 9999,
     Default = 0,
     Callback = function(v)
         S.SilentAimMaxDist = v
