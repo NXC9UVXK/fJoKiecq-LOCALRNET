@@ -1,38 +1,24 @@
 --[[
     ============================================================
-    RO-NETRIUM MINI: SILENT AIM (LIGHT)
+    RO-NETRIUM MINI: SILENT AIM (NO OVERFLOW / LIGHT)
     Powered by: Zaycapcay & Exterminate0
-    - Plain __namecall, no hook chaining
-    - Lightweight target scan
     ============================================================
 ]]
 
 -- // [0] ENV + CLEANUP
 local AimEnv = (typeof(getgenv) == "function" and getgenv()) or _G
 
--- Putuskan koneksi lama
 if AimEnv.RN_MiniConns then
-    for _, c in ipairs(AimEnv.RN_MiniConns) do
-        pcall(function() c:Disconnect() end)
-    end
+    for _, c in ipairs(AimEnv.RN_MiniConns) do pcall(function() c:Disconnect() end) end
 end
 AimEnv.RN_MiniConns = {}
 
-local function trackConn(conn)
-    if conn then table.insert(AimEnv.RN_MiniConns, conn) end
-    return conn
-end
-
--- [FIX 1] RESTORE hook kita yang lama SEBELUM pasang baru -> tidak ada rantai
 if type(AimEnv.RN_MiniRestore) == "function" then
     pcall(AimEnv.RN_MiniRestore)
     AimEnv.RN_MiniRestore = nil
 end
-AimEnv.RN_HookInstalled = nil
-AimEnv.RN_TrueNamecall = nil
-AimEnv.RN_InHook = nil
+AimEnv.RN_MiniHooked = nil
 
--- Hancurkan window lama
 if AimEnv.RN_MiniWin then
     pcall(function() AimEnv.RN_MiniWin:Destroy() end)
     AimEnv.RN_MiniWin = nil
@@ -73,43 +59,62 @@ local ShootGun = Remotes and Remotes:FindFirstChild("ShootGun")
 local S = {
     Enabled = false,
     AimPart = "Torso",
-    MaxDist = 0,          -- 0 = unlimited
+    MaxDist = 0,
     WallCheck = true,
+    IgnoreScreen = false,
+    RedirectAll = false,
 }
+local lastReason = "idle"
 
--- // [3] PAD CACHE (background, chunked — tidak pernah di dalam hook)
-local pads = {}
-local function refreshPads()
+-- // [3] REMOTE RESOLVER (background — TIDAK di dalam hook)
+task.spawn(function()
+    while true do
+        if not ShootGun or not ShootGun.Parent then
+            pcall(function()
+                local r = ReplicatedStorage:FindFirstChild("Remotes")
+                local g = r and r:FindFirstChild("ShootGun")
+                if g then ShootGun = g end
+            end)
+        end
+        task.wait(2)
+    end
+end)
+
+-- // [4] PAD CACHE (Vector3 saja -> nearPad tanpa namecall)
+local padPos = {}
+local function scanPads()
     local ok, all = pcall(function() return Workspace:GetDescendants() end)
     if not ok or type(all) ~= "table" then return end
     local found = {}
     for i = 1, #all do
         local d = all[i]
-        if d:IsA("BasePart") and string.find(string.lower(d.Name), "pad", 1, true) then
-            found[#found + 1] = d
+        if d:IsA("BasePart") then
+            local n = d.Name
+            if string.find(n, "Pad", 1, true) or string.find(n, "pad", 1, true) then
+                found[#found + 1] = d.Position
+            end
         end
-        if i % 1500 == 0 then task.wait() end
+        if i % 800 == 0 then task.wait() end
     end
-    pads = found
+    padPos = found
 end
 task.spawn(function()
+    task.wait(1)
+    pcall(scanPads)
     while true do
-        pcall(refreshPads)
-        task.wait(20)
+        task.wait(30)
+        pcall(scanPads)
     end
 end)
 
 local function nearPad(pos)
-    for i = 1, #pads do
-        local pad = pads[i]
-        if pad and pad.Parent and (pos - pad.Position).Magnitude <= 130 then
-            return true
-        end
+    for i = 1, #padPos do
+        if (pos - padPos[i]).Magnitude <= 130 then return true end
     end
     return false
 end
 
--- // [4] TEAM / TOOL
+-- // [5] TEAM / TOOL
 local LOBBY = {
     lobby = true, choosing = true, choose = true, spectator = true, spectators = true,
     watching = true, watch = true, waiting = true, wait = true,
@@ -146,25 +151,33 @@ local function heldGun()
 end
 
 local function myMatchRoot()
-    if not teamOk(LocalPlayer) then return nil end
+    if not teamOk(LocalPlayer) then return nil, "no team / lobby" end
     local char = LocalPlayer.Character
-    if not char or not char:IsDescendantOf(Workspace) then return nil end
+    if not char or not char:IsDescendantOf(Workspace) then return nil, "no character" end
     local hum = char:FindFirstChildOfClass("Humanoid")
     local root = char:FindFirstChild("HumanoidRootPart")
-    if not hum or not root or hum.Health <= 0 then return nil end
-    if nearPad(root.Position) then return nil end
+    if not hum or not root then return nil, "no humanoid/root" end
+    if hum.Health <= 0 then return nil, "dead" end
+    if nearPad(root.Position) then return nil, "near spawn pad" end
     return root
 end
 
--- // [5] AIM HELPERS
+-- // [6] AIM HELPERS
 local insetCached = Vector2.new(0, 0)
 pcall(function() insetCached = GuiService:GetGuiInset() end)
-local isTouch = UserInputService.TouchEnabled and not UserInputService.MouseEnabled
+task.spawn(function()
+    while true do
+        task.wait(10)
+        pcall(function() insetCached = GuiService:GetGuiInset() end)
+    end
+end)
 
 local function aimCenter()
     local cam = Workspace.CurrentCamera
     if not cam then return Vector2.new(0, 0) end
-    if isTouch then return cam.ViewportSize / 2 end
+    if UserInputService.TouchEnabled and not UserInputService.MouseEnabled then
+        return cam.ViewportSize / 2
+    end
     local m = UserInputService:GetMouseLocation()
     return Vector2.new(m.X + insetCached.X, m.Y + insetCached.Y)
 end
@@ -187,24 +200,60 @@ local function getAimPart(char)
     return nil
 end
 
--- Wall check ringan: maksimal 3 langkah, skip part non-solid
-local function wallVisible(origin, part, char, baseIgnore)
+-- reuse scratch table (tidak bikin tabel baru tiap call)
+local scratch = {}
+local function firstOnScreen(cam, char, root)
+    local n = 0
+    local ap = getAimPart(char)
+    if ap then n += 1 scratch[n] = ap end
+    local t2 = char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso")
+    if t2 and t2 ~= ap then n += 1 scratch[n] = t2 end
+    local h2 = char:FindFirstChild("Head")
+    if h2 and h2 ~= ap and h2 ~= t2 then n += 1 scratch[n] = h2 end
+    if root and root ~= ap and root ~= t2 and root ~= h2 then n += 1 scratch[n] = root end
+
+    for i = 1, n do
+        local p = scratch[i]
+        if p and p.Parent then
+            local sp, on = cam:WorldToViewportPoint(p.Position)
+            if on and sp.Z > 0 then
+                return p, Vector2.new(sp.X, sp.Y)
+            end
+        end
+    end
+    if S.IgnoreScreen then
+        local p = ap or root
+        if p then
+            local sp = cam:WorldToViewportPoint(p.Position)
+            return p, Vector2.new(sp.X, sp.Y)
+        end
+    end
+    return nil
+end
+
+-- [PERF] reuse RaycastParams + ignore table
+local rpShared = RaycastParams.new()
+rpShared.FilterType = Enum.RaycastFilterType.Exclude
+rpShared.IgnoreWater = true
+local ignoreBuf = {}
+
+local function saVisible(origin, part, targetChar, myChar, cam)
     if not part or not part.Parent then return false end
-    local ignore = { baseIgnore[1], baseIgnore[2] }
+    ignoreBuf[1], ignoreBuf[2] = myChar, cam
+    local count = 2
     local from = origin
-    for _ = 1, 3 do
+    for _ = 1, 4 do
         local dir = part.Position - from
-        if dir.Magnitude < 0.05 then return true end
-        local rp = RaycastParams.new()
-        rp.FilterType = Enum.RaycastFilterType.Exclude
-        rp.FilterDescendantsInstances = ignore
-        rp.IgnoreWater = true
-        local hit = Workspace:Raycast(from, dir, rp)
+        if dir.Magnitude <= 0.05 then return true end
+        for i = count + 1, #ignoreBuf do ignoreBuf[i] = nil end
+        rpShared.FilterDescendantsInstances = ignoreBuf
+        local hit = Workspace:Raycast(from, dir, rpShared)
         if not hit or not hit.Instance then return false end
         local inst = hit.Instance
-        if inst:IsDescendantOf(char) then return true end
+        if inst:IsDescendantOf(targetChar) then return true end
         if (not inst.CanCollide) or inst.Transparency >= 0.9 then
-            ignore[#ignore + 1] = inst
+            count += 1
+            ignoreBuf[count] = inst
             from = hit.Position + dir.Unit * 0.05
         else
             return false
@@ -213,87 +262,106 @@ local function wallVisible(origin, part, char, baseIgnore)
     return false
 end
 
--- // [6] TARGET: SATU PASS, tanpa sort / tabel besar
+-- // [7] TARGET (method lama, dibatasi biar ringan)
 local function computeTarget()
-    local myRoot = myMatchRoot()
-    if not myRoot then return nil end
-    if not heldGun() then return nil end
+    local myRoot, why = myMatchRoot()
+    if not myRoot then lastReason = why or "no root" return nil end
+    if not heldGun() then lastReason = "not holding gun" return nil end
     local cam = Workspace.CurrentCamera
-    if not cam then return nil end
+    if not cam then lastReason = "no camera" return nil end
 
+    local myChar = LocalPlayer.Character
+    local myTeam = LocalPlayer.Team
     local center = aimCenter()
     local origin = myRoot.Position + Vector3.new(0, 1.5, 0)
     local maxDist = (S.MaxDist and S.MaxDist > 0) and S.MaxDist or math.huge
-    local myTeam = LocalPlayer.Team
 
-    local bestChar, bestPart, bestScore
-    local altChar, altPart, altScore
-
+    local cands, nc = {}, 0
     for _, plr in ipairs(Players:GetPlayers()) do
-        if plr ~= LocalPlayer and plr.Team ~= myTeam and teamOk(plr) then
+        if plr ~= LocalPlayer and teamOk(plr) then
             local char = plr.Character
-            if char then
-                local hum = char:FindFirstChildOfClass("Humanoid")
-                local rt = char:FindFirstChild("HumanoidRootPart")
-                if hum and rt and hum.Health > 0 then
-                    local d3 = (rt.Position - myRoot.Position).Magnitude
-                    if d3 <= maxDist and not nearPad(rt.Position) then
-                        local part = getAimPart(char)
-                        if part then
-                            local sp, on = cam:WorldToViewportPoint(part.Position)
-                            if on and sp.Z > 0 then
-                                local dx, dy = sp.X - center.X, sp.Y - center.Y
-                                local score = dx * dx + dy * dy
-                                if not bestScore or score < bestScore then
-                                    altChar, altPart, altScore = bestChar, bestPart, bestScore
-                                    bestChar, bestPart, bestScore = char, part, score
-                                elseif not altScore or score < altScore then
-                                    altChar, altPart, altScore = char, part, score
-                                end
-                            end
-                        end
+            local hum = char and char:FindFirstChildOfClass("Humanoid")
+            local rt = char and char:FindFirstChild("HumanoidRootPart")
+            if char and hum and rt and hum.Health > 0 then
+                local d3 = (rt.Position - myRoot.Position).Magnitude
+                if d3 <= maxDist and not nearPad(rt.Position) then
+                    local part, sp = firstOnScreen(cam, char, rt)
+                    if part and sp then
+                        nc += 1
+                        cands[nc] = { char = char, root = rt, part = part, sp = sp, team = plr.Team, d3 = d3 }
                     end
                 end
             end
         end
     end
+    if nc == 0 then lastReason = "no valid enemy" return nil end
 
-    if not bestPart then return nil end
-
-    local ignore = { LocalPlayer.Character, cam }
-    local chars = { bestChar, altChar }
-    local parts = { bestPart, altPart }
-
-    for i = 1, 2 do
-        local char, part = chars[i], parts[i]
-        if char and part and part.Parent then
-            if not S.WallCheck then
-                return { origin = origin, pos = part.Position, part = part }
-            end
-            if wallVisible(origin, part, char, ignore) then
-                return { origin = origin, pos = part.Position, part = part }
-            end
-            -- fallback: torso / root kalau part utama kehalang
-            local fb = char:FindFirstChild("UpperTorso")
-                or char:FindFirstChild("Torso")
-                or char:FindFirstChild("HumanoidRootPart")
-            if fb and fb ~= part and wallVisible(origin, fb, char, ignore) then
-                return { origin = origin, pos = fb.Position, part = fb }
-            end
+    local oppTeam, oppD
+    for i = 1, nc do
+        local c = cands[i]
+        if c.team ~= myTeam and (not oppD or c.d3 < oppD) then
+            oppD, oppTeam = c.d3, c.team
         end
     end
+    if not oppTeam then lastReason = "same team only" return nil end
+
+    local list, nl = {}, 0
+    for i = 1, nc do
+        local c = cands[i]
+        if c.team == oppTeam then
+            c.aimDist = (c.sp - center).Magnitude
+            nl += 1 list[nl] = c
+        end
+    end
+    if nl == 0 then lastReason = "no opp team" return nil end
+    if nl > 1 then
+        table.sort(list, function(a, b) return a.aimDist < b.aimDist end)
+    end
+
+    if not S.WallCheck then
+        local c = list[1]
+        lastReason = "locked (no wallcheck)"
+        return { origin = origin, pos = c.part.Position, part = c.part }
+    end
+
+    -- [PERF] max 3 kandidat, 2 part each
+    local limit = math.min(nl, 3)
+    for i = 1, limit do
+        local c = list[i]
+        if c.part and c.part.Parent and saVisible(origin, c.part, c.char, myChar, cam) then
+            lastReason = "locked (visible)"
+            return { origin = origin, pos = c.part.Position, part = c.part }
+        end
+        local fb = c.char:FindFirstChild("UpperTorso")
+            or c.char:FindFirstChild("Torso")
+            or c.root
+        if fb and fb ~= c.part and fb.Parent and saVisible(origin, fb, c.char, myChar, cam) then
+            lastReason = "locked (fallback)"
+            return { origin = origin, pos = fb.Position, part = fb }
+        end
+    end
+
+    lastReason = "all blocked by wall"
     return nil
 end
 
--- // [7] PLAIN __NAMECALL (install fresh, restore old — no chain)
-local function installHook()
-    if not ShootGun then
-        warn("[Ro-Netrium Mini] ShootGun remote not found.")
-        return
-    end
+-- [PERF] cache hasil 0.03s (shot beruntun tidak hitung ulang)
+local cacheTarget, cacheAt = nil, 0
+local function computeCached()
+    local now = os.clock()
+    if now - cacheAt < 0.03 then return cacheTarget end
+    cacheAt = now
+    cacheTarget = computeTarget()
+    return cacheTarget
+end
 
+-- // [8] HOOK (guard penuh + filter murah dulu)
+local function installHook()
     local mt = getrawmetatable(game)
     local original = mt.__namecall
+
+    local inHook = false
+    local hookStamp = 0
 
     local function unlock(v)
         if typeof(setreadonly) == "function" then
@@ -303,51 +371,89 @@ local function installHook()
         end
     end
 
-    local busy = false
+    local body = function(self, ...)
+        -- 1) filter TERMURAH dulu (mayoritas call keluar di sini)
+        if not S.Enabled then return original(self, ...) end
 
-    unlock(false)
-    local ok = pcall(function()
-        mt.__namecall = newcclosure(function(self, ...)
-            -- Re-entrancy guard: raycast / IsDescendantOf di dalam compute
-            if busy then return original(self, ...) end
-
-            if not S.Enabled then return original(self, ...) end
-            if not rawequal(self, ShootGun) then return original(self, ...) end
-            if getnamecallmethod() ~= "FireServer" then return original(self, ...) end
-
-            busy = true
-            local okc, target = pcall(computeTarget)
-            busy = false
-
-            if okc and target then
-                local a = { ... }
-                a[1] = target.origin
-                a[2] = target.pos
-                a[3] = target.part
-                a[4] = target.pos
-                return original(self, unpack(a))
+        -- 2) guard rekursi (aktif JUGA saat original dipanggil)
+        if inHook then
+            if os.clock() - hookStamp > 2 then
+                inHook = false
+            else
+                return original(self, ...)
             end
+        end
 
+        -- 3) rawequal: C builtin, sangat cepat
+        if not ShootGun or not rawequal(self, ShootGun) then return original(self, ...) end
+
+        -- 4) baru cek method (hanya untuk remote kita)
+        if getnamecallmethod() ~= "FireServer" then return original(self, ...) end
+
+        if not S.RedirectAll and checkcaller and checkcaller() then
             return original(self, ...)
-        end)
-    end)
+        end
+
+        inHook = true; hookStamp = os.clock()
+        local okc, target = pcall(computeCached)
+        inHook = false
+
+        if not (okc and target) then return original(self, ...) end
+
+        local part = target.part
+        local pos = (part and part.Parent) and part.Position or target.pos
+
+        local a = { ... }
+        a[1] = target.origin
+        a[2] = pos
+        a[3] = part
+        a[4] = pos
+
+        -- [FIX UTAMA] original dipanggil DENGAN guard aktif
+        inHook = true; hookStamp = os.clock()
+        local okr, r = pcall(original, self, unpack(a))
+        inHook = false
+
+        if okr then return r end
+        return nil
+    end
+
+    local wrapped = (typeof(newcclosure) == "function") and newcclosure(body) or body
+
+    local installed = false
+    unlock(false)
+    local ok = pcall(function() mt.__namecall = wrapped end)
     unlock(true)
 
     if ok then
+        installed = true
         AimEnv.RN_MiniRestore = function()
             local m = getrawmetatable(game)
-            if typeof(setreadonly) == "function" then pcall(setreadonly, m, false) end
-            pcall(function() m.__namecall = original end)
-            if typeof(setreadonly) == "function" then pcall(setreadonly, m, true) end
+            -- restore HANYA kalau wrapper kita masih aktif (anti rantai)
+            local cur = m.__namecall
+            if cur == wrapped then
+                if typeof(setreadonly) == "function" then pcall(setreadonly, m, false) end
+                pcall(function() m.__namecall = original end)
+                if typeof(setreadonly) == "function" then pcall(setreadonly, m, true) end
+            end
         end
-        AimEnv.RN_MiniHooked = true
-    else
-        warn("[Ro-Netrium Mini] Failed to install __namecall hook.")
+    elseif typeof(hookmetamethod) == "function" then
+        local ok2 = pcall(function()
+            local old = hookmetamethod(game, "__namecall", wrapped)
+            AimEnv.RN_MiniRestore = function()
+                pcall(function() hookmetamethod(game, "__namecall", old) end)
+            end
+        end)
+        installed = ok2
     end
-end
-installHook()
 
--- // [8] UI (Mini)
+    AimEnv.RN_MiniHooked = installed or nil
+    if not installed then warn("[Ro-Netrium Mini] Hook install failed.") end
+    return installed
+end
+local hooked = installHook()
+
+-- // [9] UI
 local Lib = loadstring(game:HttpGet("https://raw.githubusercontent.com/NXC9UVXK/LEKz4VKd-BASERNET/refs/heads/main/Uzn2kX7R-Monke.luau"))()
 
 pcall(function() Lib:SetTheme("Crimson") end)
@@ -368,7 +474,6 @@ local Win = Lib:CreateWindow({
 })
 AimEnv.RN_MiniWin = Win
 
--- Perkecil UI
 task.spawn(function()
     for _ = 1, 20 do
         local done = false
@@ -386,7 +491,6 @@ task.spawn(function()
     end
 end)
 
--- Matikan aim + lepas hook saat window ditutup
 pcall(function()
     Win.gui.Destroying:Connect(function()
         S.Enabled = false
@@ -403,12 +507,28 @@ tab:CreateSection("Silent Aim")
 local tAim = tab:CreateToggle({
     Title = "Enable Silent Aim",
     Default = false,
-    Callback = function(v) S.Enabled = v end,
+    Callback = function(v)
+        S.Enabled = v
+        notify(v and "Silent Aim ON" or "Silent Aim OFF", 2)
+    end,
 })
 tab:CreateToggle({
     Title = "Wall Check",
     Default = true,
-    Callback = function(v) S.WallCheck = v end,
+    Callback = function(v)
+        S.WallCheck = v
+        notify(v and "Wall Check ON" or "Wall Check OFF", 2)
+    end,
+})
+tab:CreateToggle({
+    Title = "Ignore Screen Check",
+    Default = false,
+    Callback = function(v) S.IgnoreScreen = v end,
+})
+tab:CreateToggle({
+    Title = "Redirect Executor Calls",
+    Default = false,
+    Callback = function(v) S.RedirectAll = v end,
 })
 tab:CreateDropdown({
     Title = "Aim Part",
@@ -421,10 +541,7 @@ tab:CreateDropdown({
 })
 tab:CreateSlider({
     Title = "Max Distance (0 = Unlimited)",
-    Min = 0,          -- [FIX] dulu Min 5000, jadi Default 0 tidak mungkin
-    Max = 9999,
-    Default = 0,
-    Step = 100,
+    Min = 0, Max = 9999, Default = 0, Step = 100,
     Callback = function(v) S.MaxDist = v end,
 })
 
@@ -445,11 +562,33 @@ tab:CreateKeybind({
     end,
 })
 
+tab:CreateSection("Status")
+tab:CreateLabel("Hook: " .. (hooked and "installed" or "FAILED"))
+local lblState = tab:CreateLabel("State: OFF")
+local lblReason = tab:CreateLabel("Reason: idle")
+
+local function setLabel(lbl, txt)
+    if not lbl then return end
+    pcall(function()
+        if lbl.Set then lbl:Set(txt)
+        elseif lbl.SetText then lbl:SetText(txt) end
+    end)
+end
+
+task.spawn(function()
+    while true do
+        task.wait(1)
+        if not Win or not Win.gui or not Win.gui.Parent then return end
+        setLabel(lblState, "State: " .. (S.Enabled and "ON" or "OFF")
+            .. "  |  Wall: " .. (S.WallCheck and "ON" or "OFF"))
+        setLabel(lblReason, "Reason: " .. tostring(lastReason))
+    end
+end)
+
 tab:CreateSection("Info")
 tab:CreateLabel("Hold a gun + click. Shot redirects to the")
 tab:CreateLabel("enemy nearest your aim point (1 bullet).")
-tab:CreateLabel("In-match only, opposite team only.")
+tab:CreateLabel("Wall Check OFF = shoot through walls.")
 tab:CreateLabel("Max Distance 0 = Unlimited.")
-tab:CreateLabel("Hook auto-removed when window closes.")
 
-notify("Mini Silent Aim loaded", 4, "Welcome")
+notify(hooked and "Mini Silent Aim ready" or "Hook FAILED — check console", 4, "Welcome")
