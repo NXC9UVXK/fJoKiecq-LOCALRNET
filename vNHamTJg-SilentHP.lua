@@ -1,11 +1,10 @@
 --[[
     ============================================================
-    RO-NETRIUM MINI: SILENT AIM (NO OVERFLOW / LIGHT) - V2
+    RO-NETRIUM MINI: SILENT AIM - MOBILE EDITION (NO OVERFLOW / LIGHT)
     Powered by: Zaycapcay & Exterminate0
-    V2: Mobile tap-to-aim, animated Kill Notifications
-    (Lucide skull icon, 4 themes, queue), Team Check,
-    Target Priority, FOV circle, Target Highlight.
-    Removed: Ignore Screen Check + Redirect Executor Calls.
+    Mobile only: tap anywhere on screen and the shot locks on.
+    PC (mouse aim / keyboard keybinds) removed - use the PC build there.
+    Extras: rainbow kill notifications + tap aim marker.
     ============================================================
 ]]
 
@@ -17,8 +16,13 @@ if AimEnv.RN_MiniConns then
 end
 AimEnv.RN_MiniConns = {}
 
--- restore callbacks (metatable hook, KillNotify hook, visuals) get collected here
-AimEnv.RN_RestoreFns = AimEnv.RN_RestoreFns or {}
+-- Track a connection so it gets cleaned up on re-execution
+local function trackConn(conn)
+    if conn then
+        AimEnv.RN_MiniConns[#AimEnv.RN_MiniConns + 1] = conn
+    end
+    return conn
+end
 
 if type(AimEnv.RN_MiniRestore) == "function" then
     pcall(AimEnv.RN_MiniRestore)
@@ -43,22 +47,12 @@ do
     end
     for _, p in ipairs(parents) do
         pcall(function()
-            for _, name in ipairs({ "MonkeHubV4", "MonkeNotifiesV4", "RN_MiniKillNotify", "RN_Mini_FOV" }) do
+            for _, name in ipairs({ "MonkeHubV4", "MonkeNotifiesV4", "RN_MiniKillNotif", "RN_MiniTapMarker" }) do
                 local g = p:FindFirstChild(name)
                 if g then g:Destroy() end
             end
         end)
     end
-    pcall(function()
-        local f = game:GetService("Workspace"):FindFirstChild("RN_Mini_SA")
-        if f then f:Destroy() end
-    end)
-end
-
--- Track a connection so re-execution cleans everything up
-local function trackConn(conn)
-    if conn then AimEnv.RN_MiniConns[#AimEnv.RN_MiniConns + 1] = conn end
-    return conn
 end
 
 -- // [1] SERVICES
@@ -68,12 +62,19 @@ local Workspace = game:GetService("Workspace")
 local UserInputService = game:GetService("UserInputService")
 local GuiService = game:GetService("GuiService")
 local TweenService = game:GetService("TweenService")
+local RunService = game:GetService("RunService")
+local Debris = game:GetService("Debris")
 
 local LocalPlayer = Players.LocalPlayer
 local Remotes = ReplicatedStorage:WaitForChild("Remotes", 5)
 local ShootGun = Remotes and Remotes:FindFirstChild("ShootGun")
 
-local IS_MOBILE = UserInputService.TouchEnabled and not UserInputService.MouseEnabled
+-- // [1b] MOBILE ONLY GATE
+-- This build is made for phones/tablets (the PC version already exists).
+if not UserInputService.TouchEnabled then
+    warn("[Ro-Netrium Mini Mobile] MOBILE ONLY build - no touch input found. Use the PC version instead.")
+    return
+end
 
 -- // [2] STATE
 local S = {
@@ -81,16 +82,29 @@ local S = {
     AimPart = "Torso",
     MaxDist = 0,
     WallCheck = true,
-    TeamCheck = true,                    -- only target the opposite team
-    Priority = "Nearest to Crosshair",   -- / "Lowest Health" / "Nearest Distance"
-    FOVSize = 0,                         -- 0 = unlimited (PC only)
-    ShowFOV = false,
-    ShowHighlight = false,
+    NotifKill = false,   -- custom rainbow kill notification
+    TapMarker = false,   -- small dot at the current aim point
 }
 local lastReason = "idle"
-local lastTargetName = "none"
+local lastTargetName = "-"
 
--- // [3] REMOTE RESOLVER (background loop - never runs inside the hook)
+-- // [3] REMOTE RESOLVER (background - never runs inside the hook)
+-- KillNotify: the object behind the vanilla kill notification. The hook
+-- suppresses its Push(victimName) call and reuses the victim name for our
+-- own rainbow notification.
+local KillNotifyRef = nil
+local function resolveKillNotify()
+    local r = ReplicatedStorage:FindFirstChild("Remotes")
+    local hit = r and r:FindFirstChild("KillNotify")
+    if not hit then hit = ReplicatedStorage:FindFirstChild("KillNotify") end
+    if not hit then
+        for _, d in ipairs(ReplicatedStorage:GetDescendants()) do
+            if d.Name == "KillNotify" then hit = d break end
+        end
+    end
+    KillNotifyRef = hit
+end
+pcall(resolveKillNotify)
 task.spawn(function()
     while true do
         if not ShootGun or not ShootGun.Parent then
@@ -100,11 +114,14 @@ task.spawn(function()
                 if g then ShootGun = g end
             end)
         end
+        if not (KillNotifyRef and KillNotifyRef.Parent) then
+            pcall(resolveKillNotify)
+        end
         task.wait(2)
     end
 end)
 
--- // [4] PAD CACHE (Vector3 only -> namecall-free nearPad)
+-- // [4] PAD CACHE (Vector3 only -> nearPad never uses namecall)
 local padPos = {}
 local function scanPads()
     local ok, all = pcall(function() return Workspace:GetDescendants() end)
@@ -196,30 +213,33 @@ task.spawn(function()
     end
 end)
 
--- MOBILE: remember the latest tap so the shot follows the finger.
--- Tap anywhere - the enemy nearest your tap gets hit (FOV never restricts it).
-local lastTapPos, lastTapAt = nil, 0
-trackConn(UserInputService.TouchStarted:Connect(function(touches)
-    local t = touches and touches[1]
-    if t then
-        lastTapPos = Vector2.new(t.Position.X, t.Position.Y)
-        lastTapAt = os.clock()
-    end
-end))
+-- forward declaration - the real marker implementation lives in the UI section
+local updateTapMarker = function() end
 
-local TAP_WINDOW = 0.4 -- a fresh tap steers the aim for this long
+-- MOBILE AIM POINT: the last place you tapped on the game area.
+-- Every tap (aiming or firing) moves the aim point, so wherever you tap /
+-- shoot on screen, the enemy nearest to that point gets hit.
+local lastTap = Vector2.new(0, 0)
+local hasTap = false
+
+trackConn(UserInputService.InputBegan:Connect(function(input, gameProcessed)
+    if input.UserInputType ~= Enum.UserInputType.Touch then return end
+    if gameProcessed then return end -- taps on UI (our menu, Roblox buttons) never move the aim
+    local ok, m = pcall(UserInputService.GetMouseLocation, UserInputService)
+    if not ok or not m then return end
+    lastTap = Vector2.new(m.X + insetCached.X, m.Y + insetCached.Y)
+    hasTap = true
+    updateTapMarker()
+end))
 
 local function aimCenter()
     local cam = Workspace.CurrentCamera
     if not cam then return Vector2.new(0, 0) end
-    if IS_MOBILE then
-        if lastTapPos and (os.clock() - lastTapAt) <= TAP_WINDOW then
-            return Vector2.new(lastTapPos.X + insetCached.X, lastTapPos.Y + insetCached.Y)
-        end
-        return cam.ViewportSize / 2
+    if hasTap then
+        return lastTap
     end
-    local m = UserInputService:GetMouseLocation()
-    return Vector2.new(m.X + insetCached.X, m.Y + insetCached.Y)
+    -- no tap yet: default to the middle of the screen
+    return cam.ViewportSize / 2
 end
 
 local PART_LISTS = {
@@ -240,8 +260,11 @@ local function getAimPart(char)
     return nil
 end
 
--- reuse one scratch table (no new table per call)
+-- reuse scratch table (no new table per call)
 local scratch = {}
+-- returns the first aimable part that is IN FRONT of the camera.
+-- Mobile "tap anywhere": parts slightly outside the viewport edge still
+-- count - only parts behind the camera are rejected.
 local function firstOnScreen(cam, char, root)
     local n = 0
     local ap = getAimPart(char)
@@ -255,8 +278,8 @@ local function firstOnScreen(cam, char, root)
     for i = 1, n do
         local p = scratch[i]
         if p and p.Parent then
-            local sp, on = cam:WorldToViewportPoint(p.Position)
-            if on and sp.Z > 0 then
+            local sp = cam:WorldToViewportPoint(p.Position)
+            if sp.Z > 0 then
                 return p, Vector2.new(sp.X, sp.Y)
             end
         end
@@ -295,73 +318,9 @@ local function saVisible(origin, part, targetChar, myChar, cam)
     return false
 end
 
--- // [6b] FOV CIRCLE VISUAL (desktop only - follows the mouse)
-local fovGui, fovCircle
-do
-    fovGui = Instance.new("ScreenGui")
-    fovGui.Name = "RN_Mini_FOV"
-    fovGui.ResetOnSpawn = false
-    fovGui.DisplayOrder = 500
-    fovGui.IgnoreGuiInset = true
-    local parented = false
-    pcall(function()
-        if typeof(gethui) == "function" then
-            local h = gethui()
-            if h then fovGui.Parent = h parented = true end
-        end
-    end)
-    if not parented then
-        pcall(function() fovGui.Parent = game:GetService("CoreGui") parented = true end)
-    end
-    if not fovGui.Parent then
-        pcall(function() fovGui.Parent = LocalPlayer:FindFirstChild("PlayerGui") end)
-    end
-
-    fovCircle = Instance.new("Frame")
-    fovCircle.Name = "Circle"
-    fovCircle.AnchorPoint = Vector2.new(0.5, 0.5)
-    fovCircle.Position = UDim2.fromOffset(-500, -500)
-    fovCircle.Size = UDim2.fromOffset(240, 240)
-    fovCircle.BackgroundTransparency = 1
-    fovCircle.BorderSizePixel = 0
-    fovCircle.Visible = false
-    fovCircle.Parent = fovGui
-
-    local c = Instance.new("UICorner")
-    c.CornerRadius = UDim.new(1, 0)
-    c.Parent = fovCircle
-
-    local st = Instance.new("UIStroke")
-    st.Color = Color3.fromRGB(235, 45, 65)
-    st.Thickness = 1.5
-    st.Transparency = 0.35
-    st.Parent = fovCircle
-
-    table.insert(AimEnv.RN_RestoreFns, function() pcall(function() fovGui:Destroy() end) end)
-end
-
-task.spawn(function()
-    while true do
-        task.wait(0.03)
-        if not fovGui or not fovGui.Parent then break end
-        local show = S.ShowFOV and (not IS_MOBILE) and (S.FOVSize > 0)
-        if show then
-            local cam = Workspace.CurrentCamera
-            if cam then
-                local c = aimCenter()
-                fovCircle.Position = UDim2.fromOffset(math.floor(c.X), math.floor(c.Y))
-                local d = math.floor(S.FOVSize * 2)
-                fovCircle.Size = UDim2.fromOffset(d, d)
-                fovCircle.Visible = true
-            end
-        else
-            fovCircle.Visible = false
-        end
-    end
-end)
-
--- // [7] TARGET (lightweight, capped for performance)
+-- // [7] TARGET (lightweight method, capped for performance)
 local function computeTarget()
+    lastTargetName = "-"
     local myRoot, why = myMatchRoot()
     if not myRoot then lastReason = why or "no root" return nil end
     if not heldGun() then lastReason = "not holding gun" return nil end
@@ -386,8 +345,7 @@ local function computeTarget()
                     local part, sp = firstOnScreen(cam, char, rt)
                     if part and sp then
                         nc += 1
-                        cands[nc] = { char = char, plr = plr, hp = hum.Health,
-                                      root = rt, part = part, sp = sp, team = plr.Team, d3 = d3 }
+                        cands[nc] = { char = char, root = rt, part = part, sp = sp, team = plr.Team, name = plr.Name, d3 = d3 }
                     end
                 end
             end
@@ -395,57 +353,33 @@ local function computeTarget()
     end
     if nc == 0 then lastReason = "no valid enemy" return nil end
 
-    -- final list: opposite team only (Team Check ON) or everyone (OFF)
+    local oppTeam, oppD
+    for i = 1, nc do
+        local c = cands[i]
+        if c.team ~= myTeam and (not oppD or c.d3 < oppD) then
+            oppD, oppTeam = c.d3, c.team
+        end
+    end
+    if not oppTeam then lastReason = "same team only" return nil end
+
     local list, nl = {}, 0
-    if S.TeamCheck then
-        local oppTeam, oppD
-        for i = 1, nc do
-            local c = cands[i]
-            if c.team ~= myTeam and (not oppD or c.d3 < oppD) then
-                oppD, oppTeam = c.d3, c.team
-            end
-        end
-        if not oppTeam then lastReason = "same team only" return nil end
-        for i = 1, nc do
-            local c = cands[i]
-            if c.team == oppTeam then
-                c.aimDist = (c.sp - center).Magnitude
-                nl += 1 list[nl] = c
-            end
-        end
-    else
-        for i = 1, nc do
-            local c = cands[i]
+    for i = 1, nc do
+        local c = cands[i]
+        if c.team == oppTeam then
             c.aimDist = (c.sp - center).Magnitude
             nl += 1 list[nl] = c
         end
     end
-    if nl == 0 then lastReason = "no targets after team check" return nil end
-
-    -- FOV gate (desktop only - mobile taps are never restricted)
-    if not IS_MOBILE and S.FOVSize > 0 then
-        local fl, fn = {}, 0
-        for i = 1, nl do
-            if list[i].aimDist <= S.FOVSize then fn += 1 fl[fn] = list[i] end
-        end
-        list, nl = fl, fn
-        if nl == 0 then lastReason = "out of FOV" return nil end
-    end
-
-    -- Target Priority
-    if S.Priority == "Lowest Health" then
-        table.sort(list, function(a, b) return a.hp < b.hp end)
-    elseif S.Priority == "Nearest Distance" then
-        table.sort(list, function(a, b) return a.d3 < b.d3 end)
-    else -- "Nearest to Crosshair"
+    if nl == 0 then lastReason = "no opp team" return nil end
+    if nl > 1 then
         table.sort(list, function(a, b) return a.aimDist < b.aimDist end)
     end
 
     if not S.WallCheck then
         local c = list[1]
+        lastTargetName = c.name
         lastReason = "locked (no wallcheck)"
-        lastTargetName = c.plr.Name
-        return { origin = origin, pos = c.part.Position, part = c.part, char = c.char, name = c.plr.Name }
+        return { origin = origin, pos = c.part.Position, part = c.part }
     end
 
     -- [PERF] max 3 candidates, 2 parts each
@@ -453,17 +387,17 @@ local function computeTarget()
     for i = 1, limit do
         local c = list[i]
         if c.part and c.part.Parent and saVisible(origin, c.part, c.char, myChar, cam) then
+            lastTargetName = c.name
             lastReason = "locked (visible)"
-            lastTargetName = c.plr.Name
-            return { origin = origin, pos = c.part.Position, part = c.part, char = c.char, name = c.plr.Name }
+            return { origin = origin, pos = c.part.Position, part = c.part }
         end
         local fb = c.char:FindFirstChild("UpperTorso")
             or c.char:FindFirstChild("Torso")
             or c.root
         if fb and fb ~= c.part and fb.Parent and saVisible(origin, fb, c.char, myChar, cam) then
+            lastTargetName = c.name
             lastReason = "locked (fallback)"
-            lastTargetName = c.plr.Name
-            return { origin = origin, pos = fb.Position, part = fb, char = c.char, name = c.plr.Name }
+            return { origin = origin, pos = fb.Position, part = fb }
         end
     end
 
@@ -471,7 +405,7 @@ local function computeTarget()
     return nil
 end
 
--- [PERF] cache the result for 0.03s (rapid shots skip recomputation)
+-- [PERF] cache the result for 0.03s (rapid shots skip the recalculation)
 local cacheTarget, cacheAt = nil, 0
 local function computeCached()
     local now = os.clock()
@@ -481,455 +415,10 @@ local function computeCached()
     return cacheTarget
 end
 
--- // [7b] TARGET HIGHLIGHT (client-side visual on the current silent aim target)
-do
-    local folder = Instance.new("Folder")
-    folder.Name = "RN_Mini_SA"
-    local okParent = pcall(function() folder.Parent = Workspace end)
-    if okParent then
-        local hl = Instance.new("Highlight")
-        hl.Name = "TargetHL"
-        hl.FillColor = Color3.fromRGB(235, 45, 65)
-        hl.OutlineColor = Color3.new(1, 1, 1)
-        hl.FillTransparency = 0.55
-        hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
-        hl.Adornee = nil
-        hl.Parent = folder
+-- forward declaration - the real kill queue lives in the notification module
+local queueKill = function(victim) end
 
-        task.spawn(function()
-            while true do
-                task.wait(0.1)
-                if not folder.Parent then break end
-                local adornee = nil
-                if S.Enabled and S.ShowHighlight then
-                    local t = computeCached()
-                    if t and t.char and t.char.Parent then adornee = t.char end
-                end
-                pcall(function() hl.Adornee = adornee end)
-            end
-        end)
-
-        table.insert(AimEnv.RN_RestoreFns, function() pcall(function() folder:Destroy() end) end)
-    end
-end
-
--- // [8] KILL NOTIFICATION ENGINE
--- Custom animated banner (skull icon | divider | theme label) that replaces the
--- game's own KillNotify:Push(victimName) banner while the toggle is ON.
--- Every kill cycles theme + particles: RAINBOW -> MIDNIGHT -> ROYAL -> HECKER
--- with the labels Legendary / Good Job / Impossible / Insane.
--- A notification stays ~2 seconds; the next kill QUEUES behind it (no doubles).
-
-local KN = {
-    Enabled = false,
-    Mode = "off",     -- "hook" = game Push replaced / "event" = remote based / "watch" = shot based
-    Queue = {},
-    Busy = false,
-    Count = 0,        -- kill counter - picks the theme (cycles 1..4)
-    Lifetime = 2.2,   -- total seconds a notification is visible
-    SpinSpeed = 0.6,  -- current gradient rotation speed (rainbow spins fast)
-}
-AimEnv.RN_KN = KN
-
--- Lucide "skull" icon (same 48px sprite sheet the Ro-Netrium library uses)
-local KN_SKULL_ASSET  = "rbxassetid://16898613777"
-local KN_SKULL_OFFSET = Vector2.new(49, 869)
-local KN_SKULL_SIZE   = Vector2.new(48, 48)
-
-local RAINBOW_SEQ = ColorSequence.new({
-    ColorSequenceKeypoint.new(0.00, Color3.fromRGB(255, 64, 64)),
-    ColorSequenceKeypoint.new(0.20, Color3.fromRGB(255, 170, 40)),
-    ColorSequenceKeypoint.new(0.40, Color3.fromRGB(255, 232, 70)),
-    ColorSequenceKeypoint.new(0.60, Color3.fromRGB(64, 232, 110)),
-    ColorSequenceKeypoint.new(0.80, Color3.fromRGB(70, 140, 255)),
-    ColorSequenceKeypoint.new(1.00, Color3.fromRGB(196, 84, 255)),
-})
-
-local KN_THEMES = {
-    [1] = {
-        Key = "rainbow", Label = "LEGENDARY",
-        Accent = Color3.fromRGB(255, 255, 255),
-        Title  = Color3.fromRGB(255, 216, 92),
-        Rainbow = true,
-    },
-    [2] = {
-        Key = "midnight", Label = "GOOD JOB",
-        BG1 = Color3.fromRGB(14, 12, 36), BG2 = Color3.fromRGB(56, 28, 112),
-        Accent = Color3.fromRGB(168, 134, 255),
-        Title  = Color3.fromRGB(216, 198, 255),
-    },
-    [3] = {
-        Key = "royal", Label = "IMPOSSIBLE",
-        BG1 = Color3.fromRGB(40, 8, 86), BG2 = Color3.fromRGB(162, 110, 26),
-        Accent = Color3.fromRGB(255, 206, 80),
-        Title  = Color3.fromRGB(255, 226, 132),
-    },
-    [4] = {
-        Key = "hecker", Label = "INSANE",
-        BG1 = Color3.fromRGB(2, 18, 6), BG2 = Color3.fromRGB(0, 78, 32),
-        Accent = Color3.fromRGB(0, 255, 118),
-        Title  = Color3.fromRGB(152, 255, 192),
-    },
-}
-
-local function themeGradient(theme)
-    if theme.Rainbow then return RAINBOW_SEQ end
-    return ColorSequence.new(theme.BG1, theme.BG2)
-end
-
-local knGui, knRoot, knGradient, knStroke, knIcon, knTitle, knVictim, knDivider
-
-local function knGuiParent()
-    local ok, result = pcall(function()
-        if typeof(gethui) == "function" then
-            local h = gethui()
-            if h then return h end
-        end
-        local cg = game:GetService("CoreGui")
-        if cg and cg.Parent then return cg end
-        return LocalPlayer:FindFirstChild("PlayerGui")
-    end)
-    if ok and result then return result end
-    return LocalPlayer:FindFirstChild("PlayerGui")
-end
-
--- banner position: same top-center spot as the game's skull kill banner (see screenshot)
-local KN_POS = UDim2.new(0.5, 0, 0.24, 0)
-local KN_HIDDEN = UDim2.new(0.5, 0, 0.24, -26)
-
-local function knBuild()
-    if knGui and knGui.Parent then return end
-    local parent = knGuiParent()
-    if not parent then return end
-
-    knGui = Instance.new("ScreenGui")
-    knGui.Name = "RN_MiniKillNotify"
-    knGui.ResetOnSpawn = false
-    knGui.DisplayOrder = 999
-    knGui.IgnoreGuiInset = true
-    knGui.Parent = parent
-
-    knRoot = Instance.new("CanvasGroup")
-    knRoot.Name = "Banner"
-    knRoot.AnchorPoint = Vector2.new(0.5, 0.5)
-    knRoot.Position = KN_POS
-    knRoot.Size = UDim2.new(0, 330, 0, 64)
-    knRoot.BackgroundColor3 = Color3.fromRGB(18, 18, 24)
-    knRoot.BackgroundTransparency = 0.06
-    knRoot.BorderSizePixel = 0
-    knRoot.ClipsDescendants = true
-    knRoot.GroupTransparency = 1
-    knRoot.Visible = false
-    knRoot.Parent = knGui
-
-    local corner = Instance.new("UICorner")
-    corner.CornerRadius = UDim.new(0, 14)
-    corner.Parent = knRoot
-
-    knGradient = Instance.new("UIGradient")
-    knGradient.Color = RAINBOW_SEQ
-    knGradient.Rotation = 25
-    knGradient.Parent = knRoot
-
-    knStroke = Instance.new("UIStroke")
-    knStroke.Color = Color3.new(1, 1, 1)
-    knStroke.Thickness = 1.6
-    knStroke.Transparency = 0.25
-    knStroke.Parent = knRoot
-
-    knIcon = Instance.new("ImageLabel")
-    knIcon.Name = "Skull"
-    knIcon.BackgroundTransparency = 1
-    knIcon.Image = KN_SKULL_ASSET
-    knIcon.ImageRectOffset = KN_SKULL_OFFSET
-    knIcon.ImageRectSize = KN_SKULL_SIZE
-    knIcon.ImageColor3 = Color3.new(1, 1, 1)
-    knIcon.Size = UDim2.fromOffset(30, 30)
-    knIcon.Position = UDim2.new(0, 16, 0.5, -15)
-    knIcon.ScaleType = Enum.ScaleType.Fit
-    knIcon.Parent = knRoot
-
-    knDivider = Instance.new("Frame") -- the divider between the icon and the text
-    knDivider.Name = "Divider"
-    knDivider.BackgroundColor3 = Color3.new(1, 1, 1)
-    knDivider.BackgroundTransparency = 0.4
-    knDivider.BorderSizePixel = 0
-    knDivider.Size = UDim2.new(0, 2, 0, 34)
-    knDivider.Position = UDim2.new(0, 60, 0.5, -17)
-    knDivider.Parent = knRoot
-
-    knTitle = Instance.new("TextLabel")
-    knTitle.Name = "Title"
-    knTitle.BackgroundTransparency = 1
-    knTitle.Font = Enum.Font.GothamBlack
-    knTitle.TextSize = 21
-    knTitle.TextXAlignment = Enum.TextXAlignment.Left
-    knTitle.Text = "LEGENDARY!"
-    knTitle.TextColor3 = Color3.fromRGB(255, 216, 92)
-    knTitle.TextStrokeTransparency = 0.75
-    knTitle.Position = UDim2.new(0, 76, 0, 9)
-    knTitle.Size = UDim2.new(1, -90, 0, 26)
-    knTitle.Parent = knRoot
-
-    knVictim = Instance.new("TextLabel")
-    knVictim.Name = "Victim"
-    knVictim.BackgroundTransparency = 1
-    knVictim.Font = Enum.Font.Gotham
-    knVictim.TextSize = 14
-    knVictim.TextXAlignment = Enum.TextXAlignment.Left
-    knVictim.Text = "You have slain Enemy"
-    knVictim.TextColor3 = Color3.fromRGB(235, 235, 245)
-    knVictim.TextTransparency = 0.15
-    knVictim.TextTruncate = Enum.TextTruncate.AtEnd
-    knVictim.Position = UDim2.new(0, 76, 0, 34)
-    knVictim.Size = UDim2.new(1, -90, 0, 18)
-    knVictim.Parent = knRoot
-
-    local scale = Instance.new("UIScale")
-    scale.Scale = IS_MOBILE and 0.85 or 1
-    scale.Parent = knRoot
-
-    -- smooth gradient spin (rainbow spins fast, solid themes drift slowly)
-    task.spawn(function()
-        while knGui and knGui.Parent do
-            task.wait(0.03)
-            pcall(function()
-                knGradient.Rotation = (knGradient.Rotation + KN.SpinSpeed) % 360
-            end)
-        end
-    end)
-
-    table.insert(AimEnv.RN_RestoreFns, function() pcall(function() knGui:Destroy() end) end)
-end
-
--- themed particle effects (spawned inside the banner, clipped by it)
-local function knParticles(theme)
-    if not knRoot or not knRoot.Parent then return end
-    local rng = Random.new()
-    local key = theme.Key
-    for i = 1, 16 do
-        task.spawn(function()
-            local p = Instance.new("Frame")
-            p.BorderSizePixel = 0
-            p.AnchorPoint = Vector2.new(0.5, 0.5)
-            if key == "hecker" then
-                -- matrix streaks falling down
-                p.BackgroundColor3 = Color3.fromHSV(0.36 + rng:NextNumber() * 0.06, 1, 1)
-                p.Size = UDim2.fromOffset(2, rng:NextInteger(10, 20))
-                p.Position = UDim2.new(rng:NextNumber(), 0, -0.1, 0)
-                p.Parent = knRoot
-                local tw = TweenService:Create(p, TweenInfo.new(rng:NextNumber(0.6, 1.1), Enum.EasingStyle.Linear), {
-                    Position = UDim2.new(p.Position.X.Scale, 0, 1.15, 0),
-                    BackgroundTransparency = 1,
-                })
-                tw:Play()
-                tw.Completed:Wait()
-                p:Destroy()
-            elseif key == "royal" then
-                -- gold diamonds drifting up
-                p.BackgroundColor3 = Color3.fromRGB(255, rng:NextInteger(190, 225), rng:NextInteger(60, 110))
-                local sz = rng:NextInteger(5, 9)
-                p.Size = UDim2.fromOffset(sz, sz)
-                p.Rotation = 45
-                p.Position = UDim2.new(rng:NextNumber(), 0, 1.1, 0)
-                p.Parent = knRoot
-                local tw = TweenService:Create(p, TweenInfo.new(rng:NextNumber(0.7, 1.2), Enum.EasingStyle.Linear), {
-                    Position = UDim2.new(rng:NextNumber(), 0, -0.15, 0),
-                    BackgroundTransparency = 1,
-                    Rotation = 405,
-                })
-                tw:Play()
-                tw.Completed:Wait()
-                p:Destroy()
-            elseif key == "midnight" then
-                -- pale star dust twinkling up
-                p.BackgroundColor3 = Color3.fromRGB(rng:NextInteger(200, 255), rng:NextInteger(200, 255), 255)
-                local sz = rng:NextInteger(3, 6)
-                p.Size = UDim2.fromOffset(sz, sz)
-                p.Position = UDim2.new(rng:NextNumber(), 0, 1.1, 0)
-                p.Parent = knRoot
-                local tw = TweenService:Create(p, TweenInfo.new(rng:NextNumber(0.9, 1.5), Enum.EasingStyle.Linear), {
-                    Position = UDim2.new(rng:NextNumber(), 0, -0.2, 0),
-                    BackgroundTransparency = 1,
-                })
-                tw:Play()
-                tw.Completed:Wait()
-                p:Destroy()
-            else
-                -- rainbow confetti circles rising
-                p.BackgroundColor3 = Color3.fromHSV(rng:NextNumber(), 0.95, 1)
-                local sz = rng:NextInteger(4, 9)
-                p.Size = UDim2.fromOffset(sz, sz)
-                p.Position = UDim2.new(rng:NextNumber(), 0, 1.1, 0)
-                p.Parent = knRoot
-                local corner = Instance.new("UICorner")
-                corner.CornerRadius = UDim.new(1, 0)
-                corner.Parent = p
-                local tw = TweenService:Create(p, TweenInfo.new(rng:NextNumber(0.7, 1.3), Enum.EasingStyle.Linear), {
-                    Position = UDim2.new(rng:NextNumber(), 0, -0.2, 0),
-                    BackgroundTransparency = 1,
-                })
-                tw:Play()
-                tw.Completed:Wait()
-                p:Destroy()
-            end
-        end)
-        if i % 4 == 0 then task.wait(0.06) end
-    end
-end
-
-local function knShow(item)
-    knBuild()
-    if not (knRoot and knRoot.Parent) then return end
-    local theme = KN_THEMES[item.Theme] or KN_THEMES[1]
-
-    -- apply the theme
-    knGradient.Color = themeGradient(theme)
-    KN.SpinSpeed = theme.Rainbow and 4 or 0.6
-    knStroke.Color = theme.Accent
-    knDivider.BackgroundColor3 = theme.Accent
-    knTitle.Text = theme.Label .. "!"
-    knTitle.TextColor3 = theme.Title
-    knVictim.Text = "You have slain " .. tostring(item.Victim)
-    knIcon.ImageColor3 = Color3.new(1, 1, 1)
-
-    -- smooth slide-in + fade (Back easing = a small pop)
-    knRoot.Visible = true
-    knRoot.GroupTransparency = 1
-    knRoot.Position = KN_HIDDEN
-    local tin = TweenService:Create(knRoot, TweenInfo.new(0.28, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
-        GroupTransparency = 0,
-        Position = KN_POS,
-    })
-    tin:Play()
-
-    -- particles: two waves for a lively but cheap effect
-    task.spawn(knParticles, theme)
-    task.delay(0.45, knParticles, theme)
-
-    task.wait(KN.Lifetime - 0.55)
-
-    -- smooth slide-out + fade
-    local tout = TweenService:Create(knRoot, TweenInfo.new(0.3, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
-        GroupTransparency = 1,
-        Position = KN_HIDDEN,
-    })
-    tout:Play()
-    tout.Completed:Wait()
-    knRoot.Visible = false
-end
-
-local function knProcess()
-    if KN.Busy then return end
-    KN.Busy = true
-    task.spawn(function()
-        while #KN.Queue > 0 do
-            local item = table.remove(KN.Queue, 1)
-            pcall(knShow, item)
-        end
-        KN.Busy = false
-    end)
-end
-
--- public push: a new notification QUEUES behind the previous one (no doubles)
-function KN.Push(victim)
-    if not KN.Enabled then return end
-    KN.Count = (KN.Count % 4) + 1
-    if #KN.Queue >= 4 then table.remove(KN.Queue, 1) end
-    table.insert(KN.Queue, { Victim = tostring(victim or "Enemy"), Theme = KN.Count })
-    knProcess()
-end
-
--- PRIMARY: replace the game's own KillNotify module (its Push() draws the skull banner)
-local KN_hookInstalled = false
-local function installKillNotifyHook()
-    if KN_hookInstalled then return true end
-    local mod
-    do
-        local roots = { ReplicatedStorage, ReplicatedFirst }
-        pcall(function()
-            local pg = LocalPlayer:FindFirstChild("PlayerGui")
-            if pg then roots[#roots + 1] = pg end
-        end)
-        for _, r in ipairs(roots) do
-            local ok, f = pcall(function() return r:FindFirstChild("KillNotify", true) end)
-            if ok and f then mod = f break end
-        end
-    end
-    if not mod then return false end
-
-    local okReq, KNt = pcall(require, mod)
-    if not (okReq and type(KNt) == "table" and type(KNt.Push) == "function") then
-        return false
-    end
-
-    local oldPush = KNt.Push
-    KNt.Push = function(a, b, ...)
-        -- support both KillNotify:Push(name) and KillNotify.Push(name)
-        local victim = (a == KNt or type(a) ~= "string") and b or a
-        if KN.Enabled then
-            KN.Push(tostring(victim or "Enemy"))
-            return nil -- block the game's own skull banner
-        end
-        return oldPush(a, b, ...) -- toggle OFF: normal game behavior
-    end
-    KN_hookInstalled = true
-    KN.Mode = "hook"
-    table.insert(AimEnv.RN_RestoreFns, function()
-        pcall(function() KNt.Push = oldPush end)
-    end)
-    return true
-end
-
--- FALLBACK 1: the game also mirrors kills through a remote named KillNotify
-local function installKillNotifyEvent()
-    local ok, ev = pcall(function() return ReplicatedStorage:FindFirstChild("KillNotify", true) end)
-    if not (ok and ev) then return false end
-    local handler = function(...)
-        if not KN.Enabled then return end
-        local args = { ... }
-        for i = 1, #args do
-            if type(args[i]) == "string" then KN.Push(args[i]) return end
-        end
-    end
-    if ev:IsA("RemoteEvent") then
-        trackConn(ev.OnClientEvent:Connect(handler))
-    elseif ev:IsA("BindableEvent") then
-        trackConn(ev.Event:Connect(handler))
-    else
-        return false
-    end
-    KN.Mode = "event"
-    return true
-end
-
-task.spawn(function()
-    if installKillNotifyHook() then return end
-    if installKillNotifyEvent() then return end
-    KN.Mode = "watch" -- FALLBACK 2: watch the targets our redirected shots hit
-end)
-
--- FALLBACK 2 helper: called by the hook after each redirected shot
-local KN_watched = {}
-local function knWatchKill(char, name)
-    if not (KN.Enabled and KN.Mode == "watch") then return end
-    if not char or KN_watched[char] then return end
-    local hum = char:FindFirstChildOfClass("Humanoid")
-    if not hum then return end
-    KN_watched[char] = true
-    local conn
-    conn = hum.Died:Connect(function()
-        KN_watched[char] = nil
-        if conn then pcall(function() conn:Disconnect() end) end
-        KN.Push(name or (char and char.Name) or "Enemy")
-    end)
-    task.delay(3, function()
-        if KN_watched[char] then KN_watched[char] = nil end
-        if conn then pcall(function() conn:Disconnect() end) end
-    end)
-end
-
--- // [9] HOOK (full guard + cheapest filters first)
+-- // [8] HOOK (full guard + cheapest filters first)
 local function installHook()
     local mt = getrawmetatable(game)
     local original = mt.__namecall
@@ -947,9 +436,9 @@ local function installHook()
 
     local body = function(self, ...)
         -- 1) cheapest filter first (most calls exit here)
-        if not S.Enabled then return original(self, ...) end
+        if not S.Enabled and not S.NotifKill then return original(self, ...) end
 
-        -- 2) recursion guard (also active while the original runs)
+        -- 2) recursion guard (active WHILE the original runs too)
         if inHook then
             if os.clock() - hookStamp > 2 then
                 inHook = false
@@ -958,43 +447,61 @@ local function installHook()
             end
         end
 
-        -- 3) rawequal: C builtin, very fast
-        if not ShootGun or not rawequal(self, ShootGun) then return original(self, ...) end
+        -- 3) rawequal: C builtin, extremely fast
+        if ShootGun and rawequal(self, ShootGun) then
+            -- 4) method check (only our remote reaches this point)
+            if getnamecallmethod() ~= "FireServer" then return original(self, ...) end
+            if not S.Enabled then return original(self, ...) end
 
-        -- 4) only now check the method (our remote only)
-        if getnamecallmethod() ~= "FireServer" then return original(self, ...) end
+            inHook = true; hookStamp = os.clock()
+            local okc, target = pcall(computeCached)
+            inHook = false
 
-        -- executor calls always pass through untouched (fixed behavior)
-        if checkcaller and checkcaller() then
+            if not (okc and target) then return original(self, ...) end
+
+            local part = target.part
+            local pos = (part and part.Parent) and part.Position or target.pos
+
+            local a = { ... }
+            a[1] = target.origin
+            a[2] = pos
+            a[3] = part
+            a[4] = pos
+
+            -- main fix: the original runs WITH the guard active (no re-entry)
+            inHook = true; hookStamp = os.clock()
+            local okr, r = pcall(original, self, unpack(a))
+            inHook = false
+
+            if okr then return r end
+            return nil
+        end
+
+        -- 5) the vanilla kill notification: Push(victimName) draws the skull
+        --    feed. When our notification toggle is ON it gets suppressed and
+        --    the victim name is reused for our own rainbow notification
+        --    (queued - this path never yields).
+        if KillNotifyRef and rawequal(self, KillNotifyRef) then
+            local m = getnamecallmethod()
+            if m == "Push" or m == "FireServer" then
+                local a = { ... }
+                local victim = (type(a[1]) == "string") and a[1] or tostring(a[1])
+                if m == "Push" then
+                    if S.NotifKill then
+                        queueKill(victim)
+                        return nil -- suppressed: the vanilla skull feed never shows
+                    end
+                    return original(self, ...)
+                end
+                -- FireServer fallback (if KillNotify is a RemoteEvent):
+                -- register the kill but let the packet go through untouched.
+                if S.NotifKill then queueKill(victim) end
+                return original(self, ...)
+            end
             return original(self, ...)
         end
 
-        inHook = true; hookStamp = os.clock()
-        local okc, target = pcall(computeCached)
-        inHook = false
-
-        if not (okc and target) then return original(self, ...) end
-
-        local part = target.part
-        local pos = (part and part.Parent) and part.Position or target.pos
-
-        local a = { ... }
-        a[1] = target.origin
-        a[2] = pos
-        a[3] = part
-        a[4] = pos
-
-        -- [KEY FIX] the original is called WITH the guard active
-        inHook = true; hookStamp = os.clock()
-        local okr, r = pcall(original, self, unpack(a))
-        inHook = false
-
-        -- kill watch fallback: if the target dies right after our shot, count it
-        if okr then
-            pcall(knWatchKill, target.char, target.name)
-            return r
-        end
-        return nil
+        return original(self, ...)
     end
 
     local wrapped = (typeof(newcclosure) == "function") and newcclosure(body) or body
@@ -1006,22 +513,22 @@ local function installHook()
 
     if ok then
         installed = true
-        table.insert(AimEnv.RN_RestoreFns, function()
+        AimEnv.RN_MiniRestore = function()
             local m = getrawmetatable(game)
-            -- restore ONLY if our wrapper is still active (anti-chain)
+            -- restore ONLY if our wrapper is still active (anti-chaining)
             local cur = m.__namecall
             if cur == wrapped then
                 if typeof(setreadonly) == "function" then pcall(setreadonly, m, false) end
                 pcall(function() m.__namecall = original end)
                 if typeof(setreadonly) == "function" then pcall(setreadonly, m, true) end
             end
-        end)
+        end
     elseif typeof(hookmetamethod) == "function" then
         local ok2 = pcall(function()
             local old = hookmetamethod(game, "__namecall", wrapped)
-            table.insert(AimEnv.RN_RestoreFns, function()
+            AimEnv.RN_MiniRestore = function()
                 pcall(function() hookmetamethod(game, "__namecall", old) end)
-            end)
+            end
         end)
         installed = ok2
     end
@@ -1032,21 +539,14 @@ local function installHook()
 end
 local hooked = installHook()
 
--- combined restore entry point (metatable + KillNotify + visuals)
-AimEnv.RN_MiniRestore = function()
-    local fns = AimEnv.RN_RestoreFns or {}
-    AimEnv.RN_RestoreFns = {}
-    for _, f in ipairs(fns) do pcall(f) end
-end
-
--- // [10] UI
+-- // [9] UI
 local Lib = loadstring(game:HttpGet("https://raw.githubusercontent.com/NXC9UVXK/LEKz4VKd-BASERNET/refs/heads/main/Uzn2kX7R-Monke.luau"))()
 
 pcall(function() Lib:SetTheme("Crimson") end)
 pcall(function() Lib:SetAccent(Color3.fromRGB(235, 45, 65)) end)
 pcall(function() Lib:SetRainbow(false) end)
 pcall(function() Lib:SetParticles(false) end)
-Lib.ToggleKey = Enum.KeyCode.K
+-- MOBILE: no keyboard toggle key - the floating mini button opens the UI
 
 local function notify(msg, dur, kind)
     pcall(function() Lib:Notify(msg, dur or 3, kind or "Silent Aim") end)
@@ -1055,7 +555,7 @@ end
 local Win = Lib:CreateWindow({
     Title = "Ro-Netrium",
     Subtitle = "By Zaycapcay & Exterminate0",
-    Tag = "MINI-V2",
+    Tag = "MINI-VERSION",
     TagColor = Color3.fromRGB(235, 45, 65),
 })
 AimEnv.RN_MiniWin = Win
@@ -1087,10 +587,329 @@ pcall(function()
     end)
 end)
 
+-- // [9b] KILL NOTIFICATIONS (rainbow / midnight / royal / hecker)
+-- Custom notification at the vanilla kill-feed spot:
+--   [ skull icon ] | [ praise text + victim name ]
+-- Effects and texts cycle per kill: 1=Rainbow/Legendary, 2=Midnight/Good Job,
+-- 3=Royal/Impossible, 4=Hecker/Insane, then repeat. One notification plays
+-- at a time - new kills queue in order (no overlapping frames). Each one
+-- auto-hides after 2 seconds with smooth enter/exit tweens + particles.
+local KILL_TEXTS = { "Legendary", "Good Job", "Impossible", "Insane" }
+local KILL_THEMES = {
+    [1] = { Name = "Rainbow" }, -- animated hue cycle, applied at show time
+    [2] = { Name = "Midnight", BG = Color3.fromRGB(16, 18, 42), Stroke = Color3.fromRGB(124, 112, 255), Text = Color3.fromRGB(198, 198, 255) },
+    [3] = { Name = "Royal", BG = Color3.fromRGB(40, 16, 58), Stroke = Color3.fromRGB(255, 196, 64), Text = Color3.fromRGB(255, 214, 92) },
+    [4] = { Name = "Hecker", BG = Color3.fromRGB(6, 12, 7), Stroke = Color3.fromRGB(0, 255, 92), Text = Color3.fromRGB(64, 255, 128) },
+}
+
+-- lucide "skull" (same icon sheet the Ro-Netrium PC library uses)
+local SKULL_IMAGE = "rbxassetid://16898613777"
+local SKULL_OFFSET = Vector2.new(49, 869)
+local SKULL_SIZE = Vector2.new(48, 48)
+
+local killCount = 0
+local notifQueue = {}
+local notifShowing = false
+local lastKillVictim, lastKillAt = "", 0
+
+-- real implementation of the forward-declared local (called by the hook).
+-- Never yields - safe to run inside the namecall path.
+queueKill = function(victim)
+    victim = tostring(victim or "Enemy")
+    local now = os.clock()
+    -- dedupe: Push + FireServer can both fire for the same kill
+    if victim == lastKillVictim and now - lastKillAt < 0.75 then return end
+    lastKillVictim, lastKillAt = victim, now
+    killCount += 1
+    if #notifQueue >= 4 then table.remove(notifQueue, 1) end
+    notifQueue[#notifQueue + 1] = { victim = victim, index = killCount }
+end
+
+-- executor-safe ScreenGui parent (same chain as the [0] cleanup)
+local function makeScreenGui(name, ignoreInset, order)
+    local sg = Instance.new("ScreenGui")
+    sg.Name = name
+    sg.ResetOnSpawn = false
+    sg.IgnoreGuiInset = ignoreInset and true or false
+    sg.DisplayOrder = order or 50
+    local parents = {}
+    if typeof(gethui) == "function" then
+        pcall(function() local h = gethui(); if h then parents[#parents + 1] = h end end)
+    end
+    pcall(function() parents[#parents + 1] = game:GetService("CoreGui") end)
+    pcall(function()
+        local pg = LocalPlayer:FindFirstChild("PlayerGui")
+        if pg then parents[#parents + 1] = pg end
+    end)
+    for _, p in ipairs(parents) do
+        local ok = pcall(function() sg.Parent = p end)
+        if ok and sg.Parent then return sg end
+    end
+    return sg
+end
+
+-- mirror the position of the game's own kill feed when we can find one
+local notifAnchor = nil
+local anchorChecked = false
+local function findKillFeedAnchor()
+    local pg = LocalPlayer:FindFirstChild("PlayerGui")
+    if not pg then return end
+    local best, bestArea
+    for _, d in ipairs(pg:GetDescendants()) do
+        if d:IsA("Frame") or d:IsA("ImageLabel") or d:IsA("TextLabel") then
+            local n = string.lower(tostring(d.Name))
+            if string.find(n, "kill", 1, true) then
+                local sz = d.AbsoluteSize
+                if sz.X >= 80 and sz.X <= 600 and sz.Y >= 20 and sz.Y <= 150 then
+                    local area = sz.X * sz.Y
+                    if not bestArea or area > bestArea then
+                        best, bestArea = d, area
+                    end
+                end
+            end
+        end
+    end
+    if best then
+        notifAnchor = UDim2.new(0, best.AbsolutePosition.X + best.AbsoluteSize.X / 2, 0, best.AbsolutePosition.Y)
+    end
+end
+
+local notifGui = makeScreenGui("RN_MiniKillNotif", false, 999)
+
+local card = Instance.new("Frame")
+card.Name = "KillCard"
+card.AnchorPoint = Vector2.new(0.5, 0)
+card.Position = UDim2.new(0.5, 0, 0, 64)
+card.Size = UDim2.new(0, 300, 0, 52)
+card.BackgroundColor3 = Color3.fromRGB(16, 18, 42)
+card.BackgroundTransparency = 1
+card.BorderSizePixel = 0
+card.Visible = false
+card.Parent = notifGui
+pcall(function()
+    local c = Instance.new("UICorner")
+    c.CornerRadius = UDim.new(0, 12)
+    c.Parent = card
+end)
+
+local bgStroke = Instance.new("UIStroke")
+bgStroke.Thickness = 2
+bgStroke.Color = Color3.fromRGB(124, 112, 255)
+bgStroke.Parent = card
+
+local icon = Instance.new("ImageLabel")
+icon.Name = "Skull"
+icon.Size = UDim2.new(0, 34, 0, 34)
+icon.Position = UDim2.new(0, 9, 0.5, -17)
+icon.BackgroundTransparency = 1
+icon.Image = SKULL_IMAGE
+icon.ImageRectOffset = SKULL_OFFSET
+icon.ImageRectSize = SKULL_SIZE
+icon.ImageColor3 = Color3.new(1, 1, 1)
+icon.Parent = card
+
+local divider = Instance.new("Frame")
+divider.Name = "Divider"
+divider.Size = UDim2.new(0, 2, 0, 30)
+divider.Position = UDim2.new(0, 52, 0.5, -15)
+divider.BackgroundColor3 = Color3.fromRGB(124, 112, 255)
+divider.BackgroundTransparency = 0.2
+divider.BorderSizePixel = 0
+divider.Parent = card
+
+local praiseLbl = Instance.new("TextLabel")
+praiseLbl.Name = "Praise"
+praiseLbl.Position = UDim2.new(0, 64, 0, 6)
+praiseLbl.Size = UDim2.new(1, -72, 0, 22)
+praiseLbl.BackgroundTransparency = 1
+praiseLbl.Font = Enum.Font.GothamBold
+praiseLbl.TextSize = 17
+praiseLbl.TextXAlignment = Enum.TextXAlignment.Left
+praiseLbl.TextColor3 = Color3.new(1, 1, 1)
+praiseLbl.Text = ""
+praiseLbl.Parent = card
+
+local victimLbl = Instance.new("TextLabel")
+victimLbl.Name = "Victim"
+victimLbl.Position = UDim2.new(0, 64, 0, 28)
+victimLbl.Size = UDim2.new(1, -72, 0, 16)
+victimLbl.BackgroundTransparency = 1
+victimLbl.Font = Enum.Font.Gotham
+victimLbl.TextSize = 12
+victimLbl.TextXAlignment = Enum.TextXAlignment.Left
+victimLbl.TextColor3 = Color3.new(1, 1, 1)
+victimLbl.TextTransparency = 0.25
+victimLbl.TextTruncate = Enum.TextTruncate.AtEnd
+victimLbl.Text = ""
+victimLbl.Parent = card
+
+local currentStroke = bgStroke.Color
+local rainbowConn = nil
+local function stopRainbow()
+    if rainbowConn then
+        pcall(function() rainbowConn:Disconnect() end)
+        rainbowConn = nil
+    end
+end
+
+local function applyTheme(theme)
+    stopRainbow()
+    if not theme.Stroke then
+        -- RAINBOW: animated hue cycle on the whole card
+        local t0 = os.clock()
+        rainbowConn = RunService.RenderStepped:Connect(function()
+            local hue = ((os.clock() - t0) * 0.45) % 1
+            currentStroke = Color3.fromHSV(hue, 1, 1)
+            card.BackgroundColor3 = Color3.fromHSV(hue, 0.72, 0.15)
+            bgStroke.Color = currentStroke
+            divider.BackgroundColor3 = currentStroke
+        end)
+        praiseLbl.TextColor3 = Color3.new(1, 1, 1)
+        icon.ImageColor3 = Color3.new(1, 1, 1)
+        return
+    end
+    currentStroke = theme.Stroke
+    card.BackgroundColor3 = theme.BG
+    bgStroke.Color = theme.Stroke
+    divider.BackgroundColor3 = theme.Stroke
+    praiseLbl.TextColor3 = theme.Text
+    icon.ImageColor3 = theme.Text
+end
+
+local function spawnParticles()
+    for _ = 1, 10 do
+        local dot = Instance.new("Frame")
+        dot.Size = UDim2.new(0, math.random(4, 8), 0, math.random(4, 8))
+        dot.AnchorPoint = Vector2.new(0.5, 0.5)
+        dot.Position = UDim2.new(math.random(), 0, math.random(), 0)
+        dot.BackgroundColor3 = currentStroke
+        dot.BackgroundTransparency = 0.15
+        dot.BorderSizePixel = 0
+        dot.ZIndex = 6
+        dot.Parent = card
+        pcall(function()
+            local c = Instance.new("UICorner")
+            c.CornerRadius = UDim.new(1, 0)
+            c.Parent = dot
+        end)
+        local dirX = (math.random() - 0.5) * 120
+        local dirY = (math.random() < 0.5 and -1 or 1) * (16 + math.random(30))
+        local tw = TweenService:Create(dot,
+            TweenInfo.new(math.random(7, 13) / 10, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+            { Position = dot.Position + UDim2.new(0, dirX, 0, dirY), BackgroundTransparency = 1 })
+        tw:Play()
+        Debris:AddItem(dot, 1.6)
+    end
+end
+
+local function showKillNotif(item)
+    local idx = ((item.index - 1) % 4) + 1
+    local theme = KILL_THEMES[idx]
+    if not anchorChecked then
+        anchorChecked = true
+        pcall(findKillFeedAnchor)
+    end
+    card.Position = notifAnchor or UDim2.new(0.5, 0, 0, 64)
+    praiseLbl.Text = KILL_TEXTS[idx]
+    victimLbl.Text = tostring(item.victim or "Enemy")
+    applyTheme(theme)
+
+    local targetPos = card.Position
+    card.Visible = true
+    card.Position = targetPos - UDim2.new(0, 0, 0, 26)
+    card.BackgroundTransparency = 1
+    bgStroke.Transparency = 1
+    praiseLbl.TextTransparency = 1
+    victimLbl.TextTransparency = 1
+    icon.ImageTransparency = 1
+
+    local eIn = TweenInfo.new(0.28, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+    TweenService:Create(card, eIn, { Position = targetPos, BackgroundTransparency = 0.08 }):Play()
+    TweenService:Create(bgStroke, eIn, { Transparency = 0 }):Play()
+    TweenService:Create(praiseLbl, eIn, { TextTransparency = 0 }):Play()
+    TweenService:Create(victimLbl, eIn, { TextTransparency = 0.25 }):Play()
+    TweenService:Create(icon, eIn, { ImageTransparency = 0 }):Play()
+    spawnParticles()
+    task.delay(0.9, function()
+        if card.Visible then spawnParticles() end
+    end)
+
+    -- hold for 2 seconds (the queue waits - one notification at a time)
+    task.wait(2)
+
+    if not S.NotifKill or not card.Visible then
+        stopRainbow()
+        card.Visible = false
+        return
+    end
+
+    local eOut = TweenInfo.new(0.25, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+    TweenService:Create(card, eOut, { Position = targetPos - UDim2.new(0, 0, 0, 22), BackgroundTransparency = 1 }):Play()
+    TweenService:Create(bgStroke, eOut, { Transparency = 1 }):Play()
+    TweenService:Create(praiseLbl, eOut, { TextTransparency = 1 }):Play()
+    TweenService:Create(victimLbl, eOut, { TextTransparency = 1 }):Play()
+    TweenService:Create(icon, eOut, { ImageTransparency = 1 }):Play()
+    task.wait(0.26)
+    stopRainbow()
+    card.Visible = false
+end
+
+-- sequential queue worker: one notification at a time, ever
+task.spawn(function()
+    while true do
+        if not S.NotifKill then
+            if #notifQueue > 0 then notifQueue = {} end
+            task.wait(0.2)
+        elseif notifShowing or #notifQueue == 0 then
+            task.wait(0.1)
+        else
+            local item = table.remove(notifQueue, 1)
+            notifShowing = true
+            pcall(showKillNotif, item)
+            notifShowing = false
+        end
+    end
+end)
+
+-- // [9c] TAP AIM MARKER (small dot at the current aim point)
+local markerGui = makeScreenGui("RN_MiniTapMarker", true, 998)
+local marker = Instance.new("Frame")
+marker.Name = "Dot"
+marker.AnchorPoint = Vector2.new(0.5, 0.5)
+marker.Size = UDim2.new(0, 16, 0, 16)
+marker.Position = UDim2.fromOffset(-100, -100)
+marker.BackgroundColor3 = Color3.fromRGB(235, 45, 65)
+marker.BackgroundTransparency = 0.3
+marker.BorderSizePixel = 0
+marker.Visible = false
+marker.Parent = markerGui
+pcall(function()
+    local c = Instance.new("UICorner")
+    c.CornerRadius = UDim.new(1, 0)
+    c.Parent = marker
+end)
+pcall(function()
+    local s = Instance.new("UIStroke")
+    s.Color = Color3.new(1, 1, 1)
+    s.Thickness = 1.5
+    s.Transparency = 0.3
+    s.Parent = marker
+end)
+
+-- real implementation of the forward-declared local (used by the tap tracker)
+updateTapMarker = function()
+    if not S.TapMarker or not hasTap or not markerGui.Parent then
+        marker.Visible = false
+        return
+    end
+    marker.Position = UDim2.fromOffset(lastTap.X, lastTap.Y)
+    marker.Visible = true
+end
+
 local tab = Win:CreateTab("SILENT AIM")
 
 tab:CreateSection("Silent Aim")
-local tAim = tab:CreateToggle({
+tab:CreateToggle({
     Title = "Enable Silent Aim",
     Default = false,
     Callback = function(v)
@@ -1107,20 +926,20 @@ tab:CreateToggle({
     end,
 })
 tab:CreateToggle({
-    Title = "Team Check",
-    Default = true,
+    Title = "Notifications Kill Player",
+    Default = false,
     Callback = function(v)
-        S.TeamCheck = v
-        notify(v and "Team Check ON - enemies only" or "Team Check OFF - everyone is a target", 2)
+        S.NotifKill = v
+        notify(v and "Kill notifications ON - rainbow effects" or "Kill notifications OFF", 2)
     end,
 })
-tab:CreateDropdown({
-    Title = "Target Priority",
-    Options = { "Nearest to Crosshair", "Lowest Health", "Nearest Distance" },
-    Default = "Nearest to Crosshair",
-    Callback = function(opt)
-        S.Priority = opt
-        notify("Target Priority: " .. tostring(opt), 2)
+tab:CreateToggle({
+    Title = "Tap Aim Marker",
+    Default = false,
+    Callback = function(v)
+        S.TapMarker = v
+        pcall(updateTapMarker)
+        notify(v and "Tap marker ON" or "Tap marker OFF", 2)
     end,
 })
 tab:CreateDropdown({
@@ -1137,74 +956,12 @@ tab:CreateSlider({
     Min = 0, Max = 9999, Default = 0, Step = 100,
     Callback = function(v) S.MaxDist = v end,
 })
-tab:CreateSlider({
-    Title = "FOV Size (0 = Unlimited, PC only)",
-    Min = 0, Max = 600, Default = 0, Step = 10,
-    Callback = function(v) S.FOVSize = v end,
-})
-tab:CreateToggle({
-    Title = "Show FOV Circle (PC)",
-    Default = false,
-    Callback = function(v)
-        S.ShowFOV = v
-        notify(v and "FOV Circle ON (PC only)" or "FOV Circle OFF", 2)
-    end,
-})
-tab:CreateToggle({
-    Title = "Show Target Highlight",
-    Default = false,
-    Callback = function(v)
-        S.ShowHighlight = v
-        notify(v and "Target Highlight ON" or "Target Highlight OFF", 2)
-    end,
-})
-
-tab:CreateSection("Kill Notification")
-tab:CreateToggle({
-    Title = "Notifications Kill Player",
-    Default = false,
-    Callback = function(v)
-        KN.Enabled = v
-        if v then
-            local modeTxt = (KN.Mode == "hook" and "replaces the game's KillNotify")
-                or (KN.Mode == "event" and "remote detection")
-                or "shot-based detection"
-            notify("Kill Notifications ON (" .. modeTxt .. ")", 3, "Kill Notify")
-        else
-            notify("Kill Notifications OFF", 2, "Kill Notify")
-        end
-    end,
-})
-tab:CreateLabel("Animated banner at the game's skull kill spot.")
-tab:CreateLabel("Themes cycle per kill: RAINBOW > MIDNIGHT")
-tab:CreateLabel("> ROYAL > HECKER (each with its own")
-tab:CreateLabel("particles: Legendary / Good Job /")
-tab:CreateLabel("Impossible / Insane). 2s lifetime, queued.")
-
-tab:CreateSection("Keybind")
-local bindKey = Enum.KeyCode.J
-tab:CreateKeybind({
-    Title = "Toggle Silent Aim",
-    Default = bindKey,
-    Callback = function(key)
-        if key == bindKey then
-            local newState = not S.Enabled
-            S.Enabled = newState
-            pcall(function() tAim:Set(newState) end)
-            notify(newState and "Silent Aim ON" or "Silent Aim OFF", 2)
-        else
-            bindKey = key
-        end
-    end,
-})
 
 tab:CreateSection("Status")
 tab:CreateLabel("Hook: " .. (hooked and "installed" or "FAILED"))
-tab:CreateLabel("Platform: " .. (IS_MOBILE and "Mobile (tap to aim)" or "PC (mouse aim)"))
 local lblState = tab:CreateLabel("State: OFF")
 local lblReason = tab:CreateLabel("Reason: idle")
-local lblTarget = tab:CreateLabel("Target: none")
-local lblNotify = tab:CreateLabel("Kill Notify: OFF (" .. tostring(KN.Mode) .. ")")
+local lblTarget = tab:CreateLabel("Target: -")
 
 local function setLabel(lbl, txt)
     if not lbl then return end
@@ -1222,18 +979,16 @@ task.spawn(function()
             .. "  |  Wall: " .. (S.WallCheck and "ON" or "OFF"))
         setLabel(lblReason, "Reason: " .. tostring(lastReason))
         setLabel(lblTarget, "Target: " .. tostring(lastTargetName))
-        setLabel(lblNotify, "Kill Notify: " .. (KN.Enabled and "ON" or "OFF")
-            .. " (" .. tostring(KN.Mode) .. ")")
     end
 end)
 
 tab:CreateSection("Info")
-tab:CreateLabel("Hold a gun + click. Shot redirects to the")
-tab:CreateLabel("enemy nearest your aim point (1 bullet).")
-tab:CreateLabel("PC: FOV circle follows your mouse when")
-tab:CreateLabel("enabled; 0 = unlimited range.")
-tab:CreateLabel("Mobile: tap ANYWHERE - the enemy nearest")
-tab:CreateLabel("your tap gets hit (FOV never restricts it).")
+tab:CreateLabel("MOBILE: tap anywhere on screen to aim.")
+tab:CreateLabel("The shot locks onto the enemy nearest")
+tab:CreateLabel("your tap (1 bullet per shot).")
 tab:CreateLabel("Wall Check OFF = shoot through walls.")
+tab:CreateLabel("Max Distance 0 = Unlimited.")
+tab:CreateLabel("Kill notifications: rainbow effects,")
+tab:CreateLabel("one at a time (Legendary -> Insane).")
 
-notify(hooked and "Mini Silent Aim V2 ready" or "Hook FAILED - check console", 4, "Welcome")
+notify(hooked and "Mini Silent Aim ready" or "Hook FAILED — check console", 4, "Welcome")
