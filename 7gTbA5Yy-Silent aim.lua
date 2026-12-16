@@ -469,7 +469,7 @@ end
 local Win = Lib:CreateWindow({
     Title = "Ro-Netrium",
     Subtitle = "By Zaycapcay & Exterminate0",
-    Tag = "MINI-VERSION",
+    Tag = "SILENT-COMPUTER",
     TagColor = Color3.fromRGB(235, 45, 65),
 })
 AimEnv.RN_MiniWin = Win
