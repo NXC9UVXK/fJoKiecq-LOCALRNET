@@ -600,8 +600,8 @@ end
 
 local Win = Lib:CreateWindow({
     Title = "Ro-Netrium",
-    Subtitle = "By Zaycapcay & Exterminate0",
-    Tag = "MINI MOBILE V2 FIX",
+    Subtitle = "By Ro-Netrium & Zeutron Team",
+    Tag = "SILENT-AIM MOBILE",
     TagColor = Color3.fromRGB(235, 45, 65),
 })
 AimEnv.RN_MiniWin = Win
