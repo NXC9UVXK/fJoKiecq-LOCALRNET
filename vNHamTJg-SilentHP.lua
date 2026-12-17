@@ -1,38 +1,22 @@
 --[[
-    ============================================================
-    RO-NETRIUM MINI: SILENT AIM - MOBILE EDITION V2 (FIXED)
-    Powered by: Zaycapcay & Exterminate0
-    Mobile only: tap anywhere on screen -> the shot FIRES and locks on.
-    PC (mouse aim / keyboard keybinds) removed - use the PC build there.
-    Kill notifications removed (not needed).
-
-    WHY V1 DID NOTHING ON PHONES (V2 FIXES):
-    1. V1 was PASSIVE: it only re-aimed packets the GAME sent. On mobile
-       the game often sends NO ShootGun packet when you tap (it wants an
-       enemy exactly under your finger), so nothing ever happened.
-       V2 is ACTIVE: every tap sends the packet itself (V22-verified
-       protocol) - the tap always produces a hit.
-    2. V1 guessed the shot origin (root + 1.5). The server can reject
-       that. V2 uses the game's own CharacterRayOrigin module - the
-       EXACT origin the real client sends (same fix as the PC V22 build).
-    3. The hook no longer overwrites arg 1 (the game's own origin).
-       It only redirects aimPos / hitInstance / hitPos.
-    4. Jitter + gun Cooldown pacing on self-sent packets (no duplicate
-       packets, no cooldown rejections).
-    5. Double-fire guard: when V2 sends the tap packet, the game's own
-       duplicate packet for the same tap is swallowed (one packet per tap).
-    ============================================================
+============================================================
+RO-NETRIUM MINI: SILENT AIM - MOBILE EDITION V2 (FIXED NO-AUTO-EQUIP)
+Powered by: Zaycapcay & Exterminate0
+FIX LOG:
+ - Removed auto-equip logic. Tapping while holding a knife will NOT
+   switch to a gun anymore.
+ - Tap Fire now strictly checks if the CURRENTLY HELD tool is a gun.
+ - You can now freely use knives without interference.
+============================================================
 ]]
 
 -- // [0] ENV + CLEANUP
 local AimEnv = (typeof(getgenv) == "function" and getgenv()) or _G
-
 if AimEnv.RN_MiniConns then
     for _, c in ipairs(AimEnv.RN_MiniConns) do pcall(function() c:Disconnect() end) end
 end
 AimEnv.RN_MiniConns = {}
 
--- Track a connection so it gets cleaned up on re-execution
 local function trackConn(conn)
     if conn then
         AimEnv.RN_MiniConns[#AimEnv.RN_MiniConns + 1] = conn
@@ -63,8 +47,7 @@ do
     end
     for _, p in ipairs(parents) do
         pcall(function()
-            -- RN_MiniKillNotif = leftover from the old build (notifications removed)
-            for _, name in ipairs({ "MonkeHubV4", "MonkeNotifiesV4", "RN_MiniKillNotif", "RN_MiniTapMarker" }) do
+            for _, name in ipairs({"MonkeHubV4", "MonkeNotifiesV4", "RN_MiniKillNotif", "RN_MiniTapMarker"}) do
                 local g = p:FindFirstChild(name)
                 if g then g:Destroy() end
             end
@@ -77,13 +60,11 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
 local UserInputService = game:GetService("UserInputService")
-
 local LocalPlayer = Players.LocalPlayer
 
 -- // [1b] MOBILE ONLY GATE
--- This build is made for phones/tablets (the PC version already exists).
 if not UserInputService.TouchEnabled then
-    warn("[Ro-Netrium Mini Mobile] MOBILE ONLY build - no touch input found. Use the PC version instead.")
+    warn("[Ro-Netrium Mini Mobile] MOBILE ONLY build.")
     return
 end
 
@@ -93,21 +74,17 @@ local ShootGun = Remotes and Remotes:FindFirstChild("ShootGun")
 -- // [2] STATE
 local S = {
     Enabled = false,
-    TapFire = true,      -- ACTIVE mode: tap sends the packet itself
+    TapFire = true,      
     AimPart = "Torso",
     MaxDist = 0,
     WallCheck = true,
-    TapMarker = false,   -- small dot at the current aim point
+    TapMarker = false,   
 }
 local lastReason = "idle"
 local lastTargetName = "-"
 
--- // [3] REMOTE + ORIGIN RESOLVER (background - never runs inside the hook)
--- ShootGun = the gun kill remote. CharacterRayOrigin = the game's own
--- module that returns the EXACT origin the real client sends (the PC V22
--- build proved this passes the server's origin validation).
+-- // [3] REMOTE + ORIGIN RESOLVER
 local RN_CharOrigin = nil
-
 local function resolveCharOrigin()
     local ok, mod = pcall(function()
         local modules = ReplicatedStorage:FindFirstChild("Modules")
@@ -119,7 +96,6 @@ local function resolveCharOrigin()
     end
 end
 pcall(resolveCharOrigin)
-
 task.spawn(function()
     while true do
         if not ShootGun or not ShootGun.Parent then
@@ -129,14 +105,12 @@ task.spawn(function()
                 if g then ShootGun = g end
             end)
         end
-        if not RN_CharOrigin then
-            pcall(resolveCharOrigin)
-        end
+        if not RN_CharOrigin then pcall(resolveCharOrigin) end
         task.wait(2)
     end
 end)
 
--- // [4] PAD CACHE (Vector3 only -> nearPad never uses namecall)
+-- // [4] PAD CACHE
 local padPos = {}
 local function scanPads()
     local ok, all = pcall(function() return Workspace:GetDescendants() end)
@@ -157,10 +131,7 @@ end
 task.spawn(function()
     task.wait(1)
     pcall(scanPads)
-    while true do
-        task.wait(30)
-        pcall(scanPads)
-    end
+    while true do task.wait(30) pcall(scanPads) end
 end)
 
 local function nearPad(pos)
@@ -170,12 +141,13 @@ local function nearPad(pos)
     return false
 end
 
--- // [5] TEAM / TOOL
+-- // [5] TEAM / TOOL CHECKS
 local LOBBY = {
     lobby = true, choosing = true, choose = true, spectator = true, spectators = true,
     watching = true, watch = true, waiting = true, wait = true,
     none = true, afk = true, menu = true, idle = true,
 }
+
 local function teamOk(p)
     local t = p.Team
     if not t then return false end
@@ -200,34 +172,11 @@ local function isGun(t)
         or n:find("awp") or n:find("ak") or n:find("m4")
 end
 
+-- FIXED: Hanya cek senjata yang SEDANG DIPEGANG. Tidak ada auto-equip.
 local function heldGun()
     local char = LocalPlayer.Character
     local held = char and char:FindFirstChildOfClass("Tool")
     return (held and isGun(held)) and held or nil
-end
-
-local function findBackpackGun()
-    local bp = LocalPlayer:FindFirstChildOfClass("Backpack")
-    if not bp then return nil end
-    for _, t in ipairs(bp:GetChildren()) do
-        if isGun(t) then return t end
-    end
-    return nil
-end
-
--- MOBILE UX: if the gun is in the backpack, equip it automatically so a
--- tap never dies just because the wrong tool was held.
-local function equipGun()
-    local tool = heldGun()
-    if tool then return tool end
-    local bpGun = findBackpackGun()
-    if not bpGun then return nil end
-    local char = LocalPlayer.Character
-    local hum = char and char:FindFirstChildOfClass("Humanoid")
-    if not hum then return nil end
-    pcall(function() hum:EquipTool(bpGun) end)
-    task.wait(0.08)
-    return heldGun()
 end
 
 local function myMatchRoot()
@@ -242,32 +191,21 @@ local function myMatchRoot()
     return root
 end
 
--- // [6] AIM POINT (tap tracking)
--- MOBILE AIM POINT: the last place you tapped on the game area.
--- Every tap moves the aim point, so wherever you tap / shoot on screen,
--- the enemy nearest to that point gets hit.
--- GetMouseLocation() and Camera:WorldToViewportPoint() share the SAME
--- screen space (both include the GUI inset) - no inset math needed.
+-- // [6] AIM POINT
 local lastTap = Vector2.new(0, 0)
 local hasTap = false
-
--- forward declaration - the real marker implementation lives in the UI section
 local updateTapMarker = function() end
-
--- forward declaration - the full tap pipeline (marker + shooting) is
--- wired up in the engine section below
 local handleTap = function(input, gameProcessed) end
 
 trackConn(UserInputService.InputBegan:Connect(function(input, gameProcessed)
     if input.UserInputType ~= Enum.UserInputType.Touch then return end
-    if gameProcessed then return end -- taps on UI (our menu, Roblox buttons) never aim
+    if gameProcessed then return end 
     handleTap(input, gameProcessed)
 end))
 
 local function tapScreenPos(input)
     local ok, m = pcall(UserInputService.GetMouseLocation, UserInputService)
     if ok and m then return Vector2.new(m.X, m.Y) end
-    -- fallback: the touch position from the input object itself
     if input then return Vector2.new(input.Position.X, input.Position.Y) end
     return nil
 end
@@ -275,21 +213,16 @@ end
 local function aimCenter()
     local cam = Workspace.CurrentCamera
     if not cam then return Vector2.new(0, 0) end
-    if hasTap then
-        return lastTap
-    end
-    -- no tap yet: default to the middle of the screen
+    if hasTap then return lastTap end
     return cam.ViewportSize / 2
 end
 
 -- // [7] PARTS + VISIBILITY
 local PART_LISTS = {
-    Head = { "Head", "HumanoidRootPart" },
-    Arm  = { "RightUpperArm", "RightLowerArm", "RightHand", "Right Arm",
-             "LeftUpperArm", "LeftLowerArm", "LeftHand", "Left Arm", "HumanoidRootPart" },
-    Leg  = { "RightUpperLeg", "RightLowerLeg", "RightFoot", "Right Leg",
-             "LeftUpperLeg", "LeftLowerLeg", "LeftFoot", "Left Leg", "HumanoidRootPart" },
-    Torso = { "UpperTorso", "Torso", "LowerTorso", "HumanoidRootPart" },
+    Head = {"Head", "HumanoidRootPart"},
+    Arm  = {"RightUpperArm", "RightLowerArm", "RightHand", "Right Arm", "LeftUpperArm", "LeftLowerArm", "LeftHand", "Left Arm", "HumanoidRootPart"},
+    Leg  = {"RightUpperLeg", "RightLowerLeg", "RightFoot", "Right Leg", "LeftUpperLeg", "LeftLowerLeg", "LeftFoot", "Left Leg", "HumanoidRootPart"},
+    Torso = {"UpperTorso", "Torso", "LowerTorso", "HumanoidRootPart"},
 }
 
 local function getAimPart(char)
@@ -301,11 +234,7 @@ local function getAimPart(char)
     return nil
 end
 
--- reuse scratch table (no new table per call)
 local scratch = {}
--- returns the first aimable part that is IN FRONT of the camera.
--- Mobile "tap anywhere": parts slightly outside the viewport edge still
--- count - only parts behind the camera are rejected.
 local function firstOnScreen(cam, char, root)
     local n = 0
     local ap = getAimPart(char)
@@ -315,20 +244,17 @@ local function firstOnScreen(cam, char, root)
     local h2 = char:FindFirstChild("Head")
     if h2 and h2 ~= ap and h2 ~= t2 then n = n + 1 scratch[n] = h2 end
     if root and root ~= ap and root ~= t2 and root ~= h2 then n = n + 1 scratch[n] = root end
-
+    
     for i = 1, n do
         local p = scratch[i]
         if p and p.Parent then
             local sp = cam:WorldToViewportPoint(p.Position)
-            if sp.Z > 0 then
-                return p, Vector2.new(sp.X, sp.Y)
-            end
+            if sp.Z > 0 then return p, Vector2.new(sp.X, sp.Y) end
         end
     end
     return nil
 end
 
--- [PERF] reuse RaycastParams + ignore table
 local rpShared = RaycastParams.new()
 rpShared.FilterType = Enum.RaycastFilterType.Exclude
 rpShared.IgnoreWater = true
@@ -359,16 +285,18 @@ local function saVisible(origin, part, targetChar, myChar, cam)
     return false
 end
 
--- // [8] TARGET (lightweight method, capped for performance)
+-- // [8] TARGET COMPUTATION
 local function computeTarget()
     lastTargetName = "-"
     local myRoot, why = myMatchRoot()
     if not myRoot then lastReason = why or "no root" return nil end
+    
+    -- FIXED: Cek apakah sedang memegang gun. Jika tidak, jangan cari target untuk ditembak.
     if not heldGun() then lastReason = "not holding gun" return nil end
+    
     local cam = Workspace.CurrentCamera
     if not cam then lastReason = "no camera" return nil end
 
-    -- EXACT origin the real client sends (game module, chest fallback)
     local originObj, originVec = nil, nil
     if RN_CharOrigin then
         pcall(function()
@@ -389,7 +317,7 @@ local function computeTarget()
     local myTeam = LocalPlayer.Team
     local center = aimCenter()
     local maxDist = (S.MaxDist and S.MaxDist > 0) and S.MaxDist or math.huge
-
+    
     local cands, nc = {}, 0
     for _, plr in ipairs(Players:GetPlayers()) do
         if plr ~= LocalPlayer and teamOk(plr) then
@@ -408,8 +336,9 @@ local function computeTarget()
             end
         end
     end
+    
     if nc == 0 then lastReason = "no valid enemy" return nil end
-
+    
     local oppTeam, oppD
     for i = 1, nc do
         local c = cands[i]
@@ -418,7 +347,7 @@ local function computeTarget()
         end
     end
     if not oppTeam then lastReason = "same team only" return nil end
-
+    
     local list, nl = {}, 0
     for i = 1, nc do
         local c = cands[i]
@@ -428,18 +357,15 @@ local function computeTarget()
         end
     end
     if nl == 0 then lastReason = "no opp team" return nil end
-    if nl > 1 then
-        table.sort(list, function(a, b) return a.aimDist < b.aimDist end)
-    end
-
+    if nl > 1 then table.sort(list, function(a, b) return a.aimDist < b.aimDist end) end
+    
     if not S.WallCheck then
         local c = list[1]
         lastTargetName = c.name
         lastReason = "locked (no wallcheck)"
         return { origin = originObj, pos = c.part.Position, part = c.part, name = c.name }
     end
-
-    -- [PERF] max 3 candidates, 2 parts each
+    
     local limit = math.min(nl, 3)
     for i = 1, limit do
         local c = list[i]
@@ -448,21 +374,18 @@ local function computeTarget()
             lastReason = "locked (visible)"
             return { origin = originObj, pos = c.part.Position, part = c.part, name = c.name }
         end
-        local fb = c.char:FindFirstChild("UpperTorso")
-            or c.char:FindFirstChild("Torso")
-            or c.root
+        local fb = c.char:FindFirstChild("UpperTorso") or c.char:FindFirstChild("Torso") or c.root
         if fb and fb ~= c.part and fb.Parent and saVisible(originVec, fb, c.char, myChar, cam) then
             lastTargetName = c.name
             lastReason = "locked (fallback)"
             return { origin = originObj, pos = fb.Position, part = fb, name = c.name }
         end
     end
-
+    
     lastReason = "all blocked by wall"
     return nil
 end
 
--- [PERF] cache the result for 0.03s (rapid shots skip the recalculation)
 local cacheTarget, cacheAt = nil, 0
 local function computeCached()
     local now = os.clock()
@@ -472,9 +395,7 @@ local function computeCached()
     return cacheTarget
 end
 
--- // [9] SEND ENGINE (ported from the working PC V22 build)
--- ShootGun protocol (decompiled): ShootGun:FireServer(CharacterRayOrigin, aimPos, hitInstance, hitPos)
--- Fastest SAFE fire rate = the gun's own Cooldown attribute (+ margin).
+-- // [9] SEND ENGINE
 local function getGunCooldown(tool)
     local cd = 0.1
     pcall(function()
@@ -484,8 +405,6 @@ local function getGunCooldown(tool)
     return cd
 end
 
--- Micro-jitter so no two packets ever carry identical Vector3s
--- (the server rejects duplicated packets)
 local function jitterVec(v, amt)
     amt = amt or 0.35
     if amt <= 0 then return v end
@@ -495,19 +414,15 @@ local function jitterVec(v, amt)
         (math.random() - 0.5) * 2 * amt)
 end
 
--- packet stamps for the double-fire guard:
---   gunLastShot = pacing   | selfShotAt = our packet just went out
---   anyPacketAt  = ANY ShootGun packet went out (ours or hook-redirected)
 local gunLastShot, selfShotAt, anyPacketAt = 0, 0, 0
 
--- ACTIVE tap fire: WE send the packet ourselves (dot-call -> bypasses the
--- hook, no self-interception). Args follow the decompiled protocol.
 local function fireGunPacket(target)
     if not ShootGun then return false end
     local part = (target.part and target.part.Parent) and target.part
     if not part then return false end
     local originObj = target.origin
     if not originObj then return false end
+    
     local jp = jitterVec(part.Position)
     local ok = pcall(function()
         ShootGun.FireServer(ShootGun, originObj, jp, part, jp)
@@ -519,11 +434,7 @@ local function fireGunPacket(target)
     return ok
 end
 
--- forward declaration - filled in right below
 local processTapShot = function() end
-
--- If the tap lands inside the gun's cooldown window, ONE retry is
--- scheduled right after the cooldown ends (no packet spam, no stacking).
 local pendingShot = false
 
 local function scheduleTapShot(remaining)
@@ -537,22 +448,20 @@ end
 
 processTapShot = function()
     if not S.Enabled or not S.TapFire then return end
-
-    -- a ShootGun packet JUST went out (the hook redirected the game's own
-    -- shot for this tap) - sending ours too would duplicate it
+    
     if os.clock() - anyPacketAt < 0.35 then
         lastReason = "packet just sent - skipped"
         return
     end
-
-    -- gun: held, or auto-equipped from the backpack (mobile friendly)
-    local tool = heldGun() or equipGun()
+    
+    -- FIXED: HANYA cek heldGun(). Tidak ada equipGun() lagi.
+    -- Jika player sedang pegang knife, fungsi ini berhenti di sini.
+    local tool = heldGun()
     if not tool then
-        lastReason = "no gun"
+        lastReason = "not holding gun (knife/melee)"
         return
     end
-
-    -- Smart Rate: never fire inside the gun's Cooldown window
+    
     local cd = getGunCooldown(tool) + 0.03
     local elapsed = os.clock() - gunLastShot
     if elapsed < cd then
@@ -561,13 +470,12 @@ processTapShot = function()
         scheduleTapShot(remaining)
         return
     end
-
+    
     local target = computeCached()
     if not target then return end
     fireGunPacket(target)
 end
 
--- full tap pipeline: move the aim point -> draw the marker -> shoot
 handleTap = function(input, gameProcessed)
     local pos = tapScreenPos(input)
     if pos then
@@ -578,9 +486,7 @@ handleTap = function(input, gameProcessed)
     task.spawn(processTapShot)
 end
 
--- // [10] HOOK (redirects the game's own shots + swallows tap duplicates)
--- If the executor lacks hook primitives the hook is skipped entirely:
--- ACTIVE tap fire never needs it, so the script still fully works.
+-- // [10] HOOK
 local function installHook()
     if typeof(getrawmetatable) ~= "function" then return false end
     if typeof(getnamecallmethod) ~= "function" then return false end
@@ -588,10 +494,9 @@ local function installHook()
     if not okm or not mt then return false end
     local original = mt.__namecall
     local unpackArgs = table.unpack or unpack
-
     local inHook = false
     local hookStamp = 0
-
+    
     local function unlock(v)
         if typeof(setreadonly) == "function" then
             pcall(setreadonly, mt, v)
@@ -599,54 +504,40 @@ local function installHook()
             pcall(make_writeable, mt)
         end
     end
-
+    
     local body = function(self, ...)
-        -- 1) cheapest filter first (most calls exit here)
         if not S.Enabled then return original(self, ...) end
-
-        -- 2) recursion guard (active WHILE the original runs too)
         if inHook then
-            if os.clock() - hookStamp > 2 then
-                inHook = false
-            else
-                return original(self, ...)
-            end
+            if os.clock() - hookStamp > 2 then inHook = false
+            else return original(self, ...) end
         end
-
-        -- 3) rawequal: C builtin, extremely fast
+        
         if ShootGun and rawequal(self, ShootGun) then
-            -- 4) method check (only our remote reaches this point)
             if getnamecallmethod() ~= "FireServer" then return original(self, ...) end
-
-            -- we just fired the tap packet ourselves: swallow the game's
-            -- duplicate for the same tap (one packet per tap only)
             if os.clock() - selfShotAt < 0.6 then return nil end
-
+            
             inHook = true; hookStamp = os.clock()
             local okc, target = pcall(computeCached)
             inHook = false
-
-            -- no target: let the game's normal shot through untouched
+            
             if not (okc and target) then return original(self, ...) end
-
+            
             local part = (target.part and target.part.Parent) and target.part
             local jp = jitterVec((part and part.Position) or target.pos)
-
-            -- keep a[1] (the game's own CharacterRayOrigin) untouched:
-            -- it is the origin the server expects.
+            
             local a = { ... }
             if #a >= 4 then
-                a[2] = jp          -- aimPos    -> enemy part
-                a[3] = part        -- hitInstance -> enemy part
-                a[4] = jp          -- hitPos    -> enemy part
+                a[2] = jp
+                a[3] = part
+                a[4] = jp
             elseif #a >= 2 then
                 a[2] = jp
             end
-
+            
             inHook = true; hookStamp = os.clock()
             local okr, r = pcall(original, self, unpackArgs(a))
             inHook = false
-
+            
             if okr then
                 anyPacketAt = os.clock()
                 lastReason = "locked (redirect)"
@@ -655,22 +546,19 @@ local function installHook()
             end
             return nil
         end
-
         return original(self, ...)
     end
-
+    
     local wrapped = (typeof(newcclosure) == "function") and newcclosure(body) or body
-
     local installed = false
     unlock(false)
     local ok = pcall(function() mt.__namecall = wrapped end)
     unlock(true)
-
+    
     if ok then
         installed = true
         AimEnv.RN_MiniRestore = function()
             local m = getrawmetatable(game)
-            -- restore ONLY if our wrapper is still active (anti-chaining)
             local cur = m.__namecall
             if cur == wrapped then
                 if typeof(setreadonly) == "function" then pcall(setreadonly, m, false) end
@@ -687,11 +575,12 @@ local function installHook()
         end)
         installed = ok2
     end
-
+    
     AimEnv.RN_MiniHooked = installed or nil
-    if not installed then warn("[Ro-Netrium Mini] Hook install failed (tap fire still works).") end
+    if not installed then warn("[Ro-Netrium Mini] Hook install failed.") end
     return installed
 end
+
 local hooked = false
 do
     local okH, resH = pcall(installHook)
@@ -700,12 +589,10 @@ end
 
 -- // [11] UI
 local Lib = loadstring(game:HttpGet("https://raw.githubusercontent.com/NXC9UVXK/LEKz4VKd-BASERNET/refs/heads/main/Uzn2kX7R-Monke.luau"))()
-
 pcall(function() Lib:SetTheme("Crimson") end)
 pcall(function() Lib:SetAccent(Color3.fromRGB(235, 45, 65)) end)
 pcall(function() Lib:SetRainbow(false) end)
 pcall(function() Lib:SetParticles(false) end)
--- MOBILE: no keyboard toggle key - the floating mini button opens the UI
 
 local function notify(msg, dur, kind)
     pcall(function() Lib:Notify(msg, dur or 3, kind or "Silent Aim") end)
@@ -713,8 +600,8 @@ end
 
 local Win = Lib:CreateWindow({
     Title = "Ro-Netrium",
-    Subtitle = "By Ro-Netrium & Zeutron Team",
-    Tag = "SILENT-MOBILE",
+    Subtitle = "By Zaycapcay & Exterminate0",
+    Tag = "MINI MOBILE V2 FIX",
     TagColor = Color3.fromRGB(235, 45, 65),
 })
 AimEnv.RN_MiniWin = Win
@@ -746,7 +633,6 @@ pcall(function()
     end)
 end)
 
--- executor-safe ScreenGui parent (same chain as the [0] cleanup)
 local function makeScreenGui(name, ignoreInset, order)
     local sg = Instance.new("ScreenGui")
     sg.Name = name
@@ -769,7 +655,6 @@ local function makeScreenGui(name, ignoreInset, order)
     return sg
 end
 
--- // [11b] TAP AIM MARKER (small dot at the current aim point)
 local markerGui = makeScreenGui("RN_MiniTapMarker", true, 998)
 local marker = Instance.new("Frame")
 marker.Name = "Dot"
@@ -782,19 +667,12 @@ marker.BorderSizePixel = 0
 marker.Visible = false
 marker.Parent = markerGui
 pcall(function()
-    local c = Instance.new("UICorner")
-    c.CornerRadius = UDim.new(1, 0)
-    c.Parent = marker
+    local c = Instance.new("UICorner"); c.CornerRadius = UDim.new(1, 0); c.Parent = marker
 end)
 pcall(function()
-    local s = Instance.new("UIStroke")
-    s.Color = Color3.new(1, 1, 1)
-    s.Thickness = 1.5
-    s.Transparency = 0.3
-    s.Parent = marker
+    local s = Instance.new("UIStroke"); s.Color = Color3.new(1, 1, 1); s.Thickness = 1.5; s.Transparency = 0.3; s.Parent = marker
 end)
 
--- called by the tap tracker
 updateTapMarker = function()
     if not S.TapMarker or not hasTap or not markerGui.Parent then
         marker.Visible = false
@@ -805,7 +683,6 @@ updateTapMarker = function()
 end
 
 local tab = Win:CreateTab("SILENT AIM")
-
 tab:CreateSection("Silent Aim")
 tab:CreateToggle({
     Title = "Enable Silent Aim",
@@ -816,12 +693,11 @@ tab:CreateToggle({
     end,
 })
 tab:CreateToggle({
-    Title = "Tap Fire (Shoot On Tap)",
+    Title = "Tap Fire (Only when holding Gun)",
     Default = true,
     Callback = function(v)
         S.TapFire = v
-        notify(v and "Tap Fire ON - every tap shoots the nearest enemy"
-            or "Tap Fire OFF - only redirect the game's own shots", 2)
+        notify(v and "Tap Fire ON" or "Tap Fire OFF", 2)
     end,
 })
 tab:CreateToggle({
@@ -843,7 +719,7 @@ tab:CreateToggle({
 })
 tab:CreateDropdown({
     Title = "Aim Part",
-    Options = { "Leg", "Arm", "Torso", "Head" },
+    Options = {"Leg", "Arm", "Torso", "Head"},
     Default = "Torso",
     Callback = function(opt)
         S.AimPart = opt
@@ -855,7 +731,6 @@ tab:CreateSlider({
     Min = 0, Max = 9999, Default = 0, Step = 100,
     Callback = function(v) S.MaxDist = v end,
 })
-
 tab:CreateSection("Status")
 tab:CreateLabel("Hook: " .. (hooked and "installed" or "tap-fire mode"))
 local lblState = tab:CreateLabel("State: OFF")
@@ -875,20 +750,15 @@ task.spawn(function()
         task.wait(0.5)
         if not Win or not Win.gui or not Win.gui.Parent then return end
         setLabel(lblState, "State: " .. (S.Enabled and "ON" or "OFF")
-            .. "  |  Tap Fire: " .. (S.TapFire and "ON" or "OFF")
-            .. "  |  Wall: " .. (S.WallCheck and "ON" or "OFF"))
+            .. " | Tap: " .. (S.TapFire and "ON" or "OFF")
+            .. " | Wall: " .. (S.WallCheck and "ON" or "OFF"))
         setLabel(lblReason, "Reason: " .. tostring(lastReason))
         setLabel(lblTarget, "Target: " .. tostring(lastTargetName))
     end
 end)
 
 tab:CreateSection("Info")
-tab:CreateLabel("MOBILE: tap anywhere on screen = aim + fire.")
-tab:CreateLabel("The tap locks onto the enemy nearest")
-tab:CreateLabel("your tap and sends the shot itself,")
-tab:CreateLabel("even if the game ignored your tap.")
-tab:CreateLabel("Wall Check OFF = shoot through walls.")
-tab:CreateLabel("Gun in backpack = equipped automatically.")
-tab:CreateLabel("Tap Fire OFF = redirect-only mode.")
-
-notify(hooked and "Silent aim" or "Mini Silent Aim ready", 4, "Welcome")
+tab:CreateLabel("FIXED: No more auto-equip!")
+tab:CreateLabel("Tap to shoot ONLY works with Guns.")
+tab:CreateLabel("You can now use Knives normally.")
+notify("Mini Silent Aim V2 (No Auto-Equip) Loaded", 4, "Welcome")
