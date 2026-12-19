@@ -43,7 +43,7 @@ local function directDestroy(service, ...)
     end
     if current then
         pcall(function() current:Destroy() end)
-        print("[LagFix V13] ✖ " .. table.concat(args, "."))
+        print("[ANTI-CHEAT] ✖ " .. table.concat(args, "."))
         return true
     end
     return false
@@ -126,9 +126,9 @@ do
                         if typeof(setreadonly) == "function" then pcall(setreadonly, m, true) end
                     end
                 end
-                print("[LagFix V13] 🔒 GHOST KILLER ACTIVE")
+                print("[ANTI-CHEAT] 🔒 GHOST KILLER ACTIVE")
             else
-                warn("[LagFix V13] ⚠ Hook failed")
+                warn("[ANTI-CHEAT] ⚠ Hook failed")
             end
         end
     end
@@ -209,7 +209,7 @@ task.spawn(function()
                 end
             end
         end
-        print("[LagFix V13] ✖ Houses Door Click (" .. count .. ")")
+        print("[ANTI-CHEAT] ✖ Houses Door Click (" .. count .. ")")
     end
 end)
 
@@ -226,7 +226,7 @@ task.spawn(function()
         directDestroy(fence, "Model", "Model", "Model", "Union")
         directDestroy(fence, "Model", "Model", "Part")
         directDestroy(fence, "Part")
-        print("[LagFix V13] ✖ Chain Link Fence parts")
+        print("[ANTI-CHEAT] ✖ Chain Link Fence parts")
     end
 end)
 
@@ -247,7 +247,7 @@ task.spawn(function()
             directDestroy(bar, "Barrier")
             directDestroy(bar, "Top")
         end
-        print("[LagFix V13] ✖ BasementCell barriers")
+        print("[ANTI-CHEAT] ✖ BasementCell barriers")
     end
 end)
 
@@ -277,7 +277,7 @@ task.spawn(function()
                 directDestroy(jailBars, "Bars", "Part")
                 -- Hapus JailDoor.Part
                 directDestroy(jailBars, "JailDoor", "Part")
-                print("[LagFix V13] ✖ Cell JailCell bars & door")
+                print("[ANTI-CHEAT] ✖ Cell JailCell bars & door")
             end
         end
     end
