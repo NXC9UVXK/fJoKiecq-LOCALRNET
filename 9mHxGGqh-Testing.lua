@@ -1,10 +1,4 @@
---[[ ============================================================
-  Ro-Netrium V5.11.0 — Updated by Zaycapcay
-  Interface Generation powered by exterminate0
-  PART 1/5 — CORE / SERVICES / THEME DATA / ICONS / HELPERS
-  Paste PART 2, 3, 4, 5 below this in order, THEN execute.
-  DO NOT execute this part alone.
-============================================================ ]]
+--[[ Ro-Netrium V5.11.1 — Updated by Zaycapcay. Execute whole file as ONE loadstring. USAGE at end of file. ]]
 
 local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
@@ -54,7 +48,7 @@ end
 purgeOldGuis()
 
 local Library = {
-	Version = "5.11.0",
+	Version = "5.11.1",
 	Accent = Color3.fromRGB(255, 255, 255),
 	Rainbow = true,
 	ToggleKey = Enum.KeyCode.RightShift,
@@ -544,12 +538,7 @@ local function Connect(signal, callback, owner)
 	return conn
 end
 
---// ==========================================================
 --// [1] AUTO-SHRINK TEXT
---// Shrinks TextSize when content is wider than the box.
---// Used by Textbox / Input / Config JSON / RGB / HEX boxes.
---// Final guard: creators also set TextTruncate = AtEnd.
---// ==========================================================
 local function bindAutoShrink(box, baseSize, minSize, owner)
 	baseSize = tonumber(baseSize) or 12
 	minSize = tonumber(minSize) or 8
@@ -891,26 +880,7 @@ function Library:SafeCreateWindow(config)
 	return nil
 end
 
---// ==========================================================
---// END OF PART 1/5
---// PASTE PART 2/5 DIRECTLY BELOW THIS LINE. DO NOT EXECUTE YET.
---// PART 2 = Theme engine, lock mode, reveal, particles, grid,
---//          search backend, save/load v2, notification queue.
---// ==========================================================
 
---// ==========================================================
---// PART 2/5 — THEME ENGINE / LOCK MODE / REVEAL / PARTICLES
---//            GRID / SEARCH BACKEND / SAVE-LOAD V2 / NOTIFY QUEUE
---// Paste directly below PART 1. DO NOT execute yet.
---//
---// Covers:
---// [2]  Save/Load v2: layout includes window SIZE + panel OPEN
---//      states, visibility refresh hook after load, debounced
---//      layout auto-save (_markLayoutDirty)
---// [8]  Search backend: SearchGrouped() -> sections by type
---// [12] Notification queue: max 4 visible, extras wait in line
---// [3]  Every system is its own function/scope (register-safe)
---// ==========================================================
 
 --// ==========================================================
 --// THEME MANAGER
@@ -1573,14 +1543,7 @@ local function registerElement(windowRef, tabRef, tabName, frameRef, cfgRef, ele
 	return objRef
 end
 
---// ==========================================================
 --// SAVE / LOAD / EXPORT / IMPORT — V2 [2]
---// Layout now stores: Main {X,Y,W,H}, QuickBar {X,Y,Open},
---// NetBar {X,Y,Open}, Mini {X,Y}. Drag/resize handlers in
---// PART 5 write these live and call _markLayoutDirty().
---// After load, windows get _refreshVisibility() so floating
---// panel toggles always match the saved flags.
---// ==========================================================
 local SAVE_FOLDER = "Ro-Netrium/Saves"
 local LEGACY_SAVE_FOLDERS = { "ZethHub/Saves", "Zeutron/Saves", "ZethHub", "Zeutron" }
 
@@ -1698,7 +1661,7 @@ local function buildPayload(name)
 	pcall(function() placeId = game.PlaceId end)
 	return {
 		Meta = {
-			Library = "Ro-Netrium", Version = "5.11.0",
+			Library = "Ro-Netrium", Version = "5.11.1",
 			SavedAt = os.time(), PlaceId = placeId, FileName = name or Library._saveFile,
 		},
 		LayoutVersion = 2,
@@ -1914,13 +1877,7 @@ task.spawn(function()
 	end
 end)
 
---// ==========================================================
 --// NOTIFICATION SYSTEM V2 — X (close) / PIN / QUEUE [12]
---// Max Library.NotificationMax (default 4) visible at once.
---// Extra notifications wait in a queue (cap 30, oldest dropped)
---// and appear as soon as a visible one is dismissed.
---// Pinned notifications keep their slot until dismissed.
---// ==========================================================
 Library.NotificationWidth = Library.NotificationWidth or 320
 Library.NotificationRightOffset = Library.NotificationRightOffset or 16
 Library.NotificationTopOffset = Library.NotificationTopOffset or 12
@@ -2299,35 +2256,7 @@ function Library:Notify(...)
 	processNotifyQueue()
 end
 
---// ==========================================================
---// END OF PART 2/5
---// PASTE PART 3/5 DIRECTLY BELOW THIS LINE. DO NOT EXECUTE YET.
---// PART 3 = Window chrome, adaptive multiline tooltip [11],
---// ==========================================================
 
---// ==========================================================
---// PART 3/5 — WINDOW CHROME / LAYOUT / TABS (FIRST HALF)
---// Paste directly below PART 2. DO NOT execute yet.
---//
---// Covers:
---// [5]  Default window 660x460, resize clamp 540x380..1100x760
---// [6]  Sidebar has NO Ping/FPS (only NetBar + Home keep them)
---// [8]  Search popup renders SECTION HEADERS per element type
---// [8F] SEARCH FIX: popup parented to MAIN at a STATIC local
---//      position BELOW the search bar -> can never cover the
---//      input; height clamped; click-outside / Escape closes.
---// [FX] containerList.Padding = UDim.new(0, 8)  (was UDim2 ->
---//      "Unable to assign property Padding. UDim expected")
---// [9]  Tabs queue into window._tabQueue; _PlayIntro (PART 5)
---//      reveals them one-by-one. Window itself pops in scaled.
---// [11] Tooltip: multiline (\n), auto width/height, screen-clamped
---// [2]  Drag/resize write Main {X,Y,W,H} + _markLayoutDirty()
---// [3]  CreateWindow is a thin orchestrator; chrome/layout/panels
---//      are separate functions = fresh register budgets.
---//
---// NOTE: Library._CreateTabImpl stays OPEN at the end of this
---// part. PART 4 continues it (Button..ColorPicker) and closes it.
---// ==========================================================
 
 --// ==========================================================
 --// CREATE WINDOW — THIN ORCHESTRATOR
@@ -2955,7 +2884,7 @@ function Library:_BuildWindowChrome(window, config)
 		local tagsConfig = config.Tags
 		if tagsConfig == nil then
 			tagsConfig = {
-				{Text = "V5.11.0", Icon = "sparkles", Color = Color3.fromRGB(255, 204, 0), TextColor = Color3.fromRGB(0, 0, 0)},
+				{Text = "V5.11.1", Icon = "sparkles", Color = Color3.fromRGB(255, 204, 0), TextColor = Color3.fromRGB(0, 0, 0)},
 				{Text = "Quick Bar", Icon = "gauge", Color = Color3.fromRGB(46, 230, 110), TextColor = Color3.fromRGB(0, 0, 0)},
 			}
 		end
@@ -3565,12 +3494,7 @@ function Library:_BuildWindowLayout(window, config)
 	end
 end
 
---// ==========================================================
 --// TAB IMPLEMENTATION — FIRST HALF
---// [9] Tabs created before the intro finishes are hidden and
---// queued; _PlayIntro (PART 5) shows them sequentially.
---// THIS FUNCTION STAYS OPEN — PART 4 CONTINUES IT.
---// ==========================================================
 function Library._CreateTabImpl(window, name, icon)
 	local tabScroll = window._tabScroll
 	local container = window._container
@@ -5660,27 +5584,7 @@ function Library._CreateTabImpl(window, name, icon)
 	return tab
 end
 
---// ==========================================================
---// END OF PART 4/5 — Library._CreateTabImpl IS NOW CLOSED.
---// PASTE PART 5/5 DIRECTLY BELOW THIS LINE, THEN EXECUTE.
---// ==========================================================
 
---// ==========================================================
---// PART 5/5 — PANELS / BUILT-IN TABS / DESTROY / BOOT (FINAL)
---// Paste directly below PART 4, THEN EXECUTE the whole file.
---//
---// Covers:
---// [1]  MINI-BOX LOAD FIX: saved position validated + clamped to
---//      the current viewport on load, Visible forced true, no
---//      CurrentCamera-nil crash, auto re-clamp on resize /
---//      orientation change, + window:ResetMiniPosition()
---// [2]  QuickBar/NetBar/Mini save {X,Y,Open}; layout v2 restore
---//      (position + size + open states); flag-driven visibility
---// [7]  Website card -> "COMING SOON" badge frame
---// [9]  _PlayIntro reveals queued tabs one-by-one (anti-lag)
---// [10] Each built-in tab wrapped in xpcall -> fallback notify
---// [3]  Every panel/tab = its own function (register-safe)
---// ==========================================================
 
 --// ==========================================================
 --// MODAL PARTICLE BACKGROUND (self-cleanup)
@@ -5995,12 +5899,7 @@ local function buildActionConfirm(window)
 	end
 end
 
---// ==========================================================
 --// MINI TOGGLE / MINI-BOX  [1] SAFE SAVE + SAFE LOAD
---// Free drag, no clamp while dragging. On SAVE and on LOAD the
---// position is validated + clamped into the current viewport,
---// so the box can never be restored off-screen ("hilang").
---// ==========================================================
 local function buildMiniToggle(window)
 	if not window or window._destroyed then return end
 	local gui = window._gui
@@ -6813,14 +6712,7 @@ local function buildNetBar(window, config)
 	window.ToggleNetPerformanceBar = window.ToggleNetStatsBar
 end
 
---// ==========================================================
 --// SERVER PANEL (built-in, works in ANY game)
---// Always uses game.PlaceId = the game you are CURRENTLY
---// playing, so the list can never join another game by
---// mistake. The detected game is shown on the GAME & SERVER
---// card. Server rows show a connection emoji + players +
---// ping + fps (official servers API, 100 servers max).
---// ==========================================================
 local function buildServerPanel(window, config)
 	if config.ServerPanel == false then return end
 	local gui = window._gui
@@ -7216,10 +7108,10 @@ local function buildServerPanel(window, config)
 	local sortOptions = { "Default Sort", "Small Servers", "Best Connections" }
 	local sortBtns = {}
 	local function refreshSortBtns()
-		for _, b in ipairs(sortBtns) do
+		for opt, b in pairs(sortBtns) do
 			if b.Parent then
-				b.Text = (sp.sortMode == b.Opt) and ("> " .. b.Opt) or b.Opt
-				b.TextColor3 = (sp.sortMode == b.Opt) and window.accent or Theme.SubText
+				b.Text = (sp.sortMode == opt) and ("> " .. opt) or opt
+				b.TextColor3 = (sp.sortMode == opt) and window.accent or Theme.SubText
 			end
 		end
 	end
@@ -7237,8 +7129,7 @@ local function buildServerPanel(window, config)
 		ob.ZIndex = 75
 		ob.Parent = sortList
 		Pad(ob, 0, 8, 0, 8)
-		ob.Opt = opt
-		table.insert(sortBtns, ob)
+		sortBtns[opt] = ob
 		Connect(ob.MouseButton1Click, function()
 			if Library.Locked then return end
 			sp.sortMode = opt
@@ -7722,13 +7613,7 @@ local function buildServerPanel(window, config)
 		if not window._destroyed then spRefreshServers(false) end
 	end)
 end
---// ==========================================================
 --// WINDOW LOCK OVERLAY + UNLOCK PILL  [LOCK FIX]
---// One overlay covers the WHOLE window (topbar, sidebar and
---// content) so no toggle / button / slider stays usable while
---// Lock Mode is on. The floating UNLOCK pill (above the
---// overlay) is always available to disable Lock Mode.
---// ==========================================================
 local function buildWindowLockOverlay(window)
 	local main = window._main
 	if not main then return end
@@ -9072,17 +8957,8 @@ end
 
 return Library
 
---// ==========================================================
---// END OF PART 5/5 — Ro-Netrium V5.11.0 COMPLETE.
---// The whole file (PART 1 -> 5) is now ready to EXECUTE.
---//
---// USAGE (recommended, with fallback error notification [10]):
---//   local Library = loadstring(source)()
---//   local Window = Library:SafeCreateWindow({
---//       Title = "Ro-Netrium",
---//       Subtitle = "Powered By Zaycapcay",
---//   })
---//   local Tab = Window:CreateTab("My Tab", "home")
---//   Tab:CreateToggle({ Name = "Example", Flag = "MyToggle",
---//       Default = false, Callback = function(v) print(v) end })
---// ==========================================================
+--// USAGE:
+--// local Library = loadstring(source)()
+--// local Window = Library:SafeCreateWindow({ Title = "Ro-Netrium", Subtitle = "Powered By Zaycapcay" })
+--// local Tab = Window:CreateTab("My Tab", "home")
+--// Tab:CreateToggle({ Name = "Example", Flag = "MyToggle", Default = false, Callback = function(v) print(v) end })
