@@ -1,4 +1,4 @@
---[[ Ro-Netrium V5.11.1 — Updated by Zaycapcay. Execute whole file as ONE loadstring. USAGE at end of file. ]]
+--[[ Ro-Netrium V5.11.2 — Updated by Zaycapcay. Execute whole file as ONE loadstring. USAGE at end of file. ]]
 
 local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
@@ -48,7 +48,7 @@ end
 purgeOldGuis()
 
 local Library = {
-	Version = "5.11.1",
+	Version = "5.11.2",
 	Accent = Color3.fromRGB(255, 255, 255),
 	Rainbow = true,
 	ToggleKey = Enum.KeyCode.RightShift,
@@ -1661,7 +1661,7 @@ local function buildPayload(name)
 	pcall(function() placeId = game.PlaceId end)
 	return {
 		Meta = {
-			Library = "Ro-Netrium", Version = "5.11.1",
+			Library = "Ro-Netrium", Version = "5.11.2",
 			SavedAt = os.time(), PlaceId = placeId, FileName = name or Library._saveFile,
 		},
 		LayoutVersion = 2,
@@ -2793,6 +2793,34 @@ function Library:_BuildWindowChrome(window, config)
 		fn(self.accent)
 	end
 
+	--// [TOPBAR DIVIDER] accent line between the header (Title / Subtitle / Tags)
+	--// and the tab + element area below it. Follows the theme accent
+	--// (RGB Rainbow included) via window:onAccent and fades out at both
+	--// ends so it never clips the window's rounded border.
+	local topDivider = Instance.new("Frame")
+	topDivider.Name = "TopbarDivider"
+	topDivider.AnchorPoint = Vector2.new(0, 1)
+	topDivider.Position = UDim2.new(0, 0, 1, -1)
+	topDivider.Size = UDim2.new(1, 0, 0, 2)
+	topDivider.BackgroundColor3 = window.accent or Library.Accent
+	topDivider.BorderSizePixel = 0
+	topDivider.ZIndex = 45
+	topDivider.Parent = topbar
+	local divFade = Instance.new("UIGradient")
+	divFade.Name = "DividerFade"
+	divFade.Rotation = 0
+	divFade.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0.00, 1),
+		NumberSequenceKeypoint.new(0.10, 0.35),
+		NumberSequenceKeypoint.new(0.50, 0),
+		NumberSequenceKeypoint.new(0.90, 0.35),
+		NumberSequenceKeypoint.new(1.00, 1),
+	})
+	divFade.Parent = topDivider
+	window:onAccent(function(c)
+		if topDivider and topDivider.Parent then topDivider.BackgroundColor3 = c end
+	end)
+
 	function window:SetCloseColor(color, hover, pressed, text)
 		if typeof(color) == "Color3" then self.closeColor = color end
 		if typeof(hover) == "Color3" then self.closeHoverColor = hover end
@@ -2884,7 +2912,7 @@ function Library:_BuildWindowChrome(window, config)
 		local tagsConfig = config.Tags
 		if tagsConfig == nil then
 			tagsConfig = {
-				{Text = "V5.11.1", Icon = "sparkles", Color = Color3.fromRGB(255, 204, 0), TextColor = Color3.fromRGB(0, 0, 0)},
+				{Text = "V5.11.2", Icon = "sparkles", Color = Color3.fromRGB(255, 204, 0), TextColor = Color3.fromRGB(0, 0, 0)},
 				{Text = "Quick Bar", Icon = "gauge", Color = Color3.fromRGB(46, 230, 110), TextColor = Color3.fromRGB(0, 0, 0)},
 			}
 		end
