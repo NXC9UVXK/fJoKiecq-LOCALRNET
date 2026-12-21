@@ -85,7 +85,7 @@ end
 -- Delta always messes up key functions, so use the engine-provided one
 local VirtualInput = uis:CreateVirtualInput()
 if not VirtualInput then
-        return error("[Keyboard V2]: CreateVirtualInput could not be created")
+        return print("[Keyboard]: CreateVirtualInput could not be created")
 end
 local SendKey = VirtualInput.SendKey
 
@@ -124,7 +124,7 @@ local F_TITLE = fn("rbxasset://fonts/families/Nunito.json", enum.FontWeight.Bold
 local F_FLOAT = fn("rbxasset://fonts/families/TitilliumWeb.json", enum.FontWeight.Bold, enum.FontStyle.Normal)
 local F_GLYPH = fn("rbxasset://fonts/families/FredokaOne.json", enum.FontWeight.Regular, enum.FontStyle.Normal)
 
-local TITLE_BASE = "Delta Mobile - Keyboard"
+local TITLE_BASE = "Ro-Netrium Keyboard"
 
 -- =====================================================================
 --  STATE  (forward declarations)
@@ -166,11 +166,11 @@ local function initFiles()
                         pcall(makefolder, "RoNetrium")
                 end
                 if isfolder("RoNetrium") then
-                        CFG_FILE = "RoNetrium/KeyboardV2.json"
+                        CFG_FILE = "RoNetrium/Keyboard.json"
                         return true
                 end
         end
-        CFG_FILE = "RoNetrium-KeyboardV2.json"
+        CFG_FILE = "RoNetrium-Keyboard.json"
         return true
 end
 
@@ -385,7 +385,7 @@ local MAIN_W, MAIN_H = 591, 303
 local BG_W, BG_H = 573, 232
 
 gui = instance("ScreenGui")
-gui.Name = "DeltaKeyboardV2"
+gui.Name = "RnetKeyboard"
 gui.ZIndexBehavior = enum.ZIndexBehavior.Sibling
 gui.ResetOnSpawn = false
 gui.DisplayOrder = 999999
