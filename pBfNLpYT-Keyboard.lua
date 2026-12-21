@@ -1,30 +1,41 @@
 --[[
-	=====================================================================
-	 Ro-Netrium  |  Delta Mobile Keyboard  —  REMAKE V2
-	=====================================================================
-	 Original : "Delta Mobile | Keyboard Script" by Chillz#0348 &
-	            Lxnny (DeltaTeam)
-	 Remake   : Full rebuild — modern UI, effects & config system
-	---------------------------------------------------------------------
-	 FITUR BARU / NEW FEATURES:
-	  1. Kontrol mobile (joystick & tombol jump) TIDAK hilang lagi saat
-	     menekan tombol keyboard  (TouchGui Keeper + auto-restore)
-	  2. Tag "V2" di samping kanan Title
-	  3. Frame "A+ | Select Key" — pilih key dari keyboard atau ketik
-	     nama key untuk dibuat jadi floating key
-	  4. Frame toggle "Enable Shift" (pill switch + knob animasi smooth)
-	  5. Partikel naik, bintang berkedip, sheen bergerak, animasi smooth
-	     (pop / press / ripple / hover) di background
-	  6. Semua tombol diperbesar (25px -> 34px) agar mudah di-tap
-	  7. Rainbow RGB di sisi kiri & kanan + border rainbow (bisa toggle)
-	  8. Logo Delta diganti foto profile player (topbar & floating icon)
-	  9. Save / Load config otomatis: posisi keyboard, posisi icon,
-	     posisi floating key (seperti key A), toggle RGB & Shift
-	 10. Perbaikan bug lama: tombol Enter, ' , " , { , } , | kini
-	     berfungsi (memakai kombinasi Shift+base yang valid)
-	---------------------------------------------------------------------
-	 Config file : RoNetrium/KeyboardV2.json  (auto-save + auto-load)
-	=====================================================================
+        =====================================================================
+         Ro-Netrium  |  Delta Mobile Keyboard  —  REMAKE V2.1
+        =====================================================================
+         Original : "Delta Mobile | Keyboard Script" by Chillz#0348 &
+                    Lxnny (DeltaTeam)
+         Remake   : Full rebuild — modern UI, effects & config system
+        ---------------------------------------------------------------------
+         PERBAIKAN V2.1 / V2.1 FIXES:
+          1. Garis warna (rainbow rail) di pinggir kanan & kiri UI dihapus
+          2. Foto profile dihapus dari Title Bar — kini hanya tampil di
+             Mini-Box / Floating Icon (saat keyboard di-Hide)
+          3. Tag "V2" di samping kanan Title dihapus
+          4. Teks "Ro-Netrium V2" di pojok kanan bawah dihapus
+          5. Tombol Save & Load dipindah ke pojok kanan bawah (bekas
+             tempat teks Ro-Netrium V2), berdampingan di kanan
+          6. Tombol Close (X) Floating Key kini DI LUAR tombol key — jadi
+             badge merah kecil menempel di pojok kanan-atas key
+          7. Floating Key drag bebas tanpa batasan — tidak ada lagi
+             auto-return ke tempat aman saat digeser terlalu ke atas
+        ---------------------------------------------------------------------
+         FITUR V2 / V2 FEATURES:
+          1. Kontrol mobile (joystick & tombol jump) TIDAK hilang lagi saat
+             menekan tombol keyboard  (TouchGui Keeper + auto-restore)
+          2. Frame "A+ | Select Key" — pilih key dari keyboard atau ketik
+             nama key untuk dibuat jadi floating key
+          3. Frame toggle "Enable Shift" (pill switch + knob animasi smooth)
+          4. Partikel naik, bintang berkedip, sheen bergerak, animasi smooth
+             (pop / press / ripple / hover) di background
+          5. Semua tombol diperbesar (25px -> 34px) agar mudah di-tap
+          6. Border rainbow di seluruh key & jendela utama (bisa toggle RGB)
+          7. Save / Load config otomatis: posisi keyboard, posisi icon,
+             posisi floating key (seperti key A), toggle RGB & Shift
+          8. Perbaikan bug lama: tombol Enter, ' , " , { , } , | kini
+             berfungsi (memakai kombinasi Shift+base yang valid)
+        ---------------------------------------------------------------------
+         Config file : RoNetrium/KeyboardV2.json  (auto-save + auto-load)
+        =====================================================================
 ]]
 
 -- =====================================================================
@@ -54,7 +65,7 @@ local string_gsub = string.gsub
 local table_insert = table.insert
 
 local cloneref = cloneref or function(ref)
-	return ref
+        return ref
 end
 
 local plrs = cloneref(game:GetService("Players"))
@@ -65,51 +76,50 @@ local http = cloneref(game:GetService("HttpService"))
 
 local lp = plrs.LocalPlayer
 if not lp then
-	repeat
-		task.wait(0.05)
-		lp = plrs.LocalPlayer
-	until lp
+        repeat
+                task.wait(0.05)
+                lp = plrs.LocalPlayer
+        until lp
 end
 
 -- Delta always messes up key functions, so use the engine-provided one
 local VirtualInput = uis:CreateVirtualInput()
 if not VirtualInput then
-	return error("[Keyboard V2]: CreateVirtualInput could not be created")
+        return error("[Keyboard V2]: CreateVirtualInput could not be created")
 end
 local SendKey = VirtualInput.SendKey
 
 local function simulatekeypress(keycode)
-	pcall(SendKey, VirtualInput, true, keycode, false)
+        pcall(SendKey, VirtualInput, true, keycode, false)
 end
 
 local function simulatekeyrelease(keycode)
-	pcall(SendKey, VirtualInput, false, keycode, false)
+        pcall(SendKey, VirtualInput, false, keycode, false)
 end
 
 -- =====================================================================
 --  THEME & FONTS
 -- =====================================================================
 local THEME = {
-	Bg        = rgb(17, 17, 23),
-	BgDark    = rgb(13, 13, 18),
-	Key       = rgb(32, 32, 40),
-	KeyHover  = rgb(46, 46, 57),
-	KeyDown   = rgb(118, 44, 198),
-	Stroke    = rgb(158, 0, 255),
-	Text      = rgb(238, 238, 246),
-	TextDim   = rgb(158, 158, 175),
-	Green     = rgb(46, 204, 113),
-	Red       = rgb(231, 76, 60),
-	PillOn    = rgb(46, 175, 100),
-	PillOff   = rgb(110, 44, 52),
-	BtnBg     = rgb(34, 34, 44),
-	BtnHover  = rgb(52, 52, 66),
+        Bg        = rgb(17, 17, 23),
+        BgDark    = rgb(13, 13, 18),
+        Key       = rgb(32, 32, 40),
+        KeyHover  = rgb(46, 46, 57),
+        KeyDown   = rgb(118, 44, 198),
+        Stroke    = rgb(158, 0, 255),
+        Text      = rgb(238, 238, 246),
+        TextDim   = rgb(158, 158, 175),
+        Green     = rgb(46, 204, 113),
+        Red       = rgb(231, 76, 60),
+        PillOn    = rgb(46, 175, 100),
+        PillOff   = rgb(110, 44, 52),
+        BtnBg     = rgb(34, 34, 44),
+        BtnHover  = rgb(52, 52, 66),
 }
 
 local F_KEY = fn("rbxasset://fonts/families/SourceSansPro.json", enum.FontWeight.Bold, enum.FontStyle.Normal)
 local F_SMALL = fn("rbxasset://fonts/families/SourceSansPro.json", enum.FontWeight.Regular, enum.FontStyle.Normal)
 local F_SMALL_BOLD = fn("rbxasset://fonts/families/SourceSansPro.json", enum.FontWeight.Bold, enum.FontStyle.Normal)
-local F_SMALL_ITALIC = fn("rbxasset://fonts/families/SourceSansPro.json", enum.FontWeight.Regular, enum.FontStyle.Italic)
 local F_TITLE = fn("rbxasset://fonts/families/Nunito.json", enum.FontWeight.Bold, enum.FontStyle.Normal)
 local F_FLOAT = fn("rbxasset://fonts/families/TitilliumWeb.json", enum.FontWeight.Bold, enum.FontStyle.Normal)
 local F_GLYPH = fn("rbxasset://fonts/families/FredokaOne.json", enum.FontWeight.Regular, enum.FontStyle.Normal)
@@ -121,7 +131,7 @@ local TITLE_BASE = "Delta Mobile - Keyboard"
 -- =====================================================================
 local gui, main, mainScale, topBar, bgFrame, bottomBar, icon, iconScale
 local picker, pickerScale, pickerBox, keysFolder, toastHolder
-local mainStroke, iconStroke, pickerStroke, aplusStroke, tagStroke
+local mainStroke, iconStroke, pickerStroke, aplusStroke
 
 local rgbOn = true          -- rainbow mode
 local enableShift = true    -- Shift buttons act as real Shift keys
@@ -139,7 +149,6 @@ local keyBtns = {}          -- { {btn, spec, stroke} }
 local keyMeta = {}          -- [btn] = {w, h}
 local layerButtons = {}     -- { {btn, layer="base"/"sym"} }
 local rainbowStrokes = {}   -- { {stroke, phase} }
-local railSegments = {}     -- 12 frames (6 per rail)
 local floatingKeys = {}     -- { {btn, name, text, sym, scale, stroke, rs} }
 
 -- =====================================================================
@@ -149,20 +158,20 @@ local CFG_FILE = nil
 local fileOk = false
 
 local function initFiles()
-	if type(writefile) ~= "function" or type(readfile) ~= "function" then
-		return false
-	end
-	if type(isfolder) == "function" and type(makefolder) == "function" then
-		if not isfolder("RoNetrium") then
-			pcall(makefolder, "RoNetrium")
-		end
-		if isfolder("RoNetrium") then
-			CFG_FILE = "RoNetrium/KeyboardV2.json"
-			return true
-		end
-	end
-	CFG_FILE = "RoNetrium-KeyboardV2.json"
-	return true
+        if type(writefile) ~= "function" or type(readfile) ~= "function" then
+                return false
+        end
+        if type(isfolder) == "function" and type(makefolder) == "function" then
+                if not isfolder("RoNetrium") then
+                        pcall(makefolder, "RoNetrium")
+                end
+                if isfolder("RoNetrium") then
+                        CFG_FILE = "RoNetrium/KeyboardV2.json"
+                        return true
+                end
+        end
+        CFG_FILE = "RoNetrium-KeyboardV2.json"
+        return true
 end
 
 fileOk = initFiles()
@@ -171,131 +180,131 @@ fileOk = initFiles()
 --  SMALL UTILITIES
 -- =====================================================================
 local function corner(obj, px)
-	local c = instance("UICorner")
-	c.CornerRadius = u(0, px or 6)
-	c.Parent = obj
-	return c
+        local c = instance("UICorner")
+        c.CornerRadius = u(0, px or 6)
+        c.Parent = obj
+        return c
 end
 
 local function circleCorner(obj)
-	local c = instance("UICorner")
-	c.CornerRadius = u(1, 0)
-	c.Parent = obj
-	return c
+        local c = instance("UICorner")
+        c.CornerRadius = u(1, 0)
+        c.Parent = obj
+        return c
 end
 
 local function stroke(obj, color, thickness, transparency)
-	local s = instance("UIStroke")
-	s.Color = color or rgb(255, 255, 255)
-	s.Thickness = thickness or 1
-	s.Transparency = transparency or 0
-	s.ApplyStrokeMode = enum.ApplyStrokeMode.Border
-	s.Parent = obj
-	return s
+        local s = instance("UIStroke")
+        s.Color = color or rgb(255, 255, 255)
+        s.Thickness = thickness or 1
+        s.Transparency = transparency or 0
+        s.ApplyStrokeMode = enum.ApplyStrokeMode.Border
+        s.Parent = obj
+        return s
 end
 
 local function gradient(obj, colorA, colorB, rotation)
-	local g = instance("UIGradient")
-	g.Color = ColorSequence.new(colorA, colorB)
-	g.Rotation = rotation or 90
-	g.Parent = obj
-	return g
+        local g = instance("UIGradient")
+        g.Color = ColorSequence.new(colorA, colorB)
+        g.Rotation = rotation or 90
+        g.Parent = obj
+        return g
 end
 
 local function tween(obj, t, props, style, direction)
-	local ti = TweenInfo.new(t, style or enum.EasingStyle.Quad, direction or enum.EasingDirection.Out)
-	local tw = ts:Create(obj, ti, props)
-	tw:Play()
-	return tw
+        local ti = TweenInfo.new(t, style or enum.EasingStyle.Quad, direction or enum.EasingDirection.Out)
+        local tw = ts:Create(obj, ti, props)
+        tw:Play()
+        return tw
 end
 
 local function removeValue(t, value)
-	for i = 1, #t do
-		if t[i] == value then
-			table.remove(t, i)
-			return true
-		end
-	end
-	return false
+        for i = 1, #t do
+                if t[i] == value then
+                        table.remove(t, i)
+                        return true
+                end
+        end
+        return false
 end
 
 -- Keep a frame fully inside the viewport (with a small margin)
 local function clampToScreen(frame)
-	local cam = workspace.CurrentCamera
-	local vp = cam and cam.ViewportSize
-	if not vp then
-		return
-	end
-	local ap = frame.AbsolutePosition
-	local asz = frame.AbsoluteSize
-	if asz.X < 2 or asz.Y < 2 then
-		return
-	end
-	local tx = math_max(4, math_min(ap.X, vp.X - asz.X - 4))
-	local ty = math_max(4, math_min(ap.Y, vp.Y - asz.Y - 4))
-	local dx = tx - ap.X
-	local dy = ty - ap.Y
-	if math_abs(dx) < 1 and math_abs(dy) < 1 then
-		return
-	end
-	local p = frame.Position
-	frame.Position = u2(p.X.Scale, p.X.Offset + dx, p.Y.Scale, p.Y.Offset + dy)
+        local cam = workspace.CurrentCamera
+        local vp = cam and cam.ViewportSize
+        if not vp then
+                return
+        end
+        local ap = frame.AbsolutePosition
+        local asz = frame.AbsoluteSize
+        if asz.X < 2 or asz.Y < 2 then
+                return
+        end
+        local tx = math_max(4, math_min(ap.X, vp.X - asz.X - 4))
+        local ty = math_max(4, math_min(ap.Y, vp.Y - asz.Y - 4))
+        local dx = tx - ap.X
+        local dy = ty - ap.Y
+        if math_abs(dx) < 1 and math_abs(dy) < 1 then
+                return
+        end
+        local p = frame.Position
+        frame.Position = u2(p.X.Scale, p.X.Offset + dx, p.Y.Scale, p.Y.Offset + dy)
 end
 
 -- =====================================================================
 --  TOAST NOTIFICATIONS
 -- =====================================================================
 local function toast(message, color)
-	spawn(function()
-		pcall(function()
-			local holder = toastHolder
-			if not holder or not holder.Parent then
-				return
-			end
-			local t = instance("Frame")
-			t.Size = u2(0, 252, 0, 30)
-			t.BackgroundColor3 = rgb(18, 18, 25)
-			t.BorderSizePixel = 0
-			corner(t, 8)
-			stroke(t, color or THEME.Stroke, 1)
+        spawn(function()
+                pcall(function()
+                        local holder = toastHolder
+                        if not holder or not holder.Parent then
+                                return
+                        end
+                        local t = instance("Frame")
+                        t.Size = u2(0, 252, 0, 30)
+                        t.BackgroundColor3 = rgb(18, 18, 25)
+                        t.BorderSizePixel = 0
+                        corner(t, 8)
+                        stroke(t, color or THEME.Stroke, 1)
 
-			local lbl = instance("TextLabel")
-			lbl.BackgroundTransparency = 1
-			lbl.Size = u2(1, -14, 1, 0)
-			lbl.Position = u2(0, 7, 0, 0)
-			lbl.FontFace = F_SMALL_BOLD
-			lbl.TextSize = 13
-			lbl.TextColor3 = THEME.Text
-			lbl.TextTruncate = enum.TextTruncate.AtEnd
-			lbl.Text = message
-			lbl.Parent = t
+                        local lbl = instance("TextLabel")
+                        lbl.BackgroundTransparency = 1
+                        lbl.Size = u2(1, -14, 1, 0)
+                        lbl.Position = u2(0, 7, 0, 0)
+                        lbl.FontFace = F_SMALL_BOLD
+                        lbl.TextSize = 13
+                        lbl.TextColor3 = THEME.Text
+                        lbl.TextTruncate = enum.TextTruncate.AtEnd
+                        lbl.Text = message
+                        lbl.Parent = t
 
-			local sc = instance("UIScale")
-			sc.Scale = 0.7
-			sc.Parent = t
-			t.BackgroundTransparency = 0.35
-			t.Parent = holder
+                        local sc = instance("UIScale")
+                        sc.Scale = 0.7
+                        sc.Parent = t
+                        t.BackgroundTransparency = 0.35
+                        t.Parent = holder
 
-			tween(sc, 0.25, { Scale = 1 }, enum.EasingStyle.Back)
-			tween(t, 0.25, { BackgroundTransparency = 0 })
-			delay(1.55, function()
-				pcall(function()
-					tween(t, 0.25, { BackgroundTransparency = 1 })
-					tween(sc, 0.25, { Scale = 0.75 })
-					for _, ch in ipairs(t:GetChildren()) do
-						if ch:IsA("TextLabel") then
-							tween(ch, 0.25, { TextTransparency = 1 })
-						elseif ch:IsA("UIStroke") then
-							tween(ch, 0.25, { Transparency = 1 })
-						end
-					end
-					delay(0.28, function()
-						t:Destroy()
-					end)
-				end)
-			end)
-		end)
-	end)
+                        tween(sc, 0.25, { Scale = 1 }, enum.EasingStyle.Back)
+                        tween(t, 0.25, { BackgroundTransparency = 0 })
+                        delay(1.55, function()
+                                pcall(function()
+                                        tween(t, 0.25, { BackgroundTransparency = 1 })
+                                        tween(sc, 0.25, { Scale = 0.75 })
+                                        for _, ch in ipairs(t:GetChildren()) do
+                                                if ch:IsA("TextLabel") then
+                                                        tween(ch, 0.25, { TextTransparency = 1 })
+                                                elseif ch:IsA("UIStroke") then
+                                                        tween(ch, 0.25, { Transparency = 1 })
+                                                end
+                                        end
+                                        delay(0.28, function()
+                                                t:Destroy()
+                                        end)
+                                end)
+                        end)
+                end)
+        end)
 end
 
 -- =====================================================================
@@ -304,68 +313,68 @@ end
 local dragRegistry = {}
 
 dragConn = uis.InputChanged:Connect(function(input)
-	if input.UserInputType ~= enum.UserInputType.MouseMovement
-		and input.UserInputType ~= enum.UserInputType.Touch then
-		return
-	end
-	for handle, d in pairs(dragRegistry) do
-		if d.input == input then
-			local delta = input.Position - d.start
-			if not d.moved and (math_abs(delta.X) > d.threshold or math_abs(delta.Y) > d.threshold) then
-				d.moved = true
-				if d.onMoved then
-					d.onMoved()
-				end
-			end
-			if d.moved then
-				d.target.Position = u2(
-					d.orig.X.Scale, d.orig.X.Offset + delta.X,
-					d.orig.Y.Scale, d.orig.Y.Offset + delta.Y
-				)
-			end
-		end
-	end
+        if input.UserInputType ~= enum.UserInputType.MouseMovement
+                and input.UserInputType ~= enum.UserInputType.Touch then
+                return
+        end
+        for handle, d in pairs(dragRegistry) do
+                if d.input == input then
+                        local delta = input.Position - d.start
+                        if not d.moved and (math_abs(delta.X) > d.threshold or math_abs(delta.Y) > d.threshold) then
+                                d.moved = true
+                                if d.onMoved then
+                                        d.onMoved()
+                                end
+                        end
+                        if d.moved then
+                                d.target.Position = u2(
+                                        d.orig.X.Scale, d.orig.X.Offset + delta.X,
+                                        d.orig.Y.Scale, d.orig.Y.Offset + delta.Y
+                                )
+                        end
+                end
+        end
 end)
 
 --[[
-	handle   : GuiObject that receives the input (drag area)
-	target   : GuiObject that actually moves
-	opts     : { threshold = px, onBegan = fn, onMoved = fn, onEnd = fn(moved) }
+        handle   : GuiObject that receives the input (drag area)
+        target   : GuiObject that actually moves
+        opts     : { threshold = px, onBegan = fn, onMoved = fn, onEnd = fn(moved) }
 ]]
 local function dragify(handle, target, opts)
-	opts = opts or {}
-	local threshold = opts.threshold or 0
-	handle.InputBegan:Connect(function(input)
-		if input.UserInputType == enum.UserInputType.MouseButton1
-			or input.UserInputType == enum.UserInputType.Touch then
-			if dragRegistry[handle] then
-				return
-			end
-			dragRegistry[handle] = {
-				input = input,
-				start = input.Position,
-				orig = target.Position,
-				target = target,
-				moved = false,
-				threshold = threshold,
-				onMoved = opts.onMoved,
-			}
-			if opts.onBegan then
-				opts.onBegan()
-			end
-			local conn
-			conn = input.Changed:Connect(function()
-				if input.UserInputState == enum.UserInputState.End then
-					conn:Disconnect()
-					local d = dragRegistry[handle]
-					dragRegistry[handle] = nil
-					if opts.onEnd then
-						opts.onEnd(d and d.moved or false)
-					end
-				end
-			end)
-		end
-	end)
+        opts = opts or {}
+        local threshold = opts.threshold or 0
+        handle.InputBegan:Connect(function(input)
+                if input.UserInputType == enum.UserInputType.MouseButton1
+                        or input.UserInputType == enum.UserInputType.Touch then
+                        if dragRegistry[handle] then
+                                return
+                        end
+                        dragRegistry[handle] = {
+                                input = input,
+                                start = input.Position,
+                                orig = target.Position,
+                                target = target,
+                                moved = false,
+                                threshold = threshold,
+                                onMoved = opts.onMoved,
+                        }
+                        if opts.onBegan then
+                                opts.onBegan()
+                        end
+                        local conn
+                        conn = input.Changed:Connect(function()
+                                if input.UserInputState == enum.UserInputState.End then
+                                        conn:Disconnect()
+                                        local d = dragRegistry[handle]
+                                        dragRegistry[handle] = nil
+                                        if opts.onEnd then
+                                                opts.onEnd(d and d.moved or false)
+                                        end
+                                end
+                        end)
+                end
+        end)
 end
 
 -- =====================================================================
@@ -432,24 +441,13 @@ sepT.BackgroundTransparency = 0.35
 sepT.BorderSizePixel = 0
 sepT.Parent = topBar
 
--- player profile picture (replaces the Delta/Ninja logo)
+-- player avatar — used ONLY for the floating icon (mini-box / hidden state)
 local avatarUrl = "rbxthumb://type=AvatarHeadShot&id=" .. tostring(lp.UserId) .. "&w=150&h=150"
-
-local profile = instance("ImageLabel")
-profile.Name = "Profile"
-profile.Size = u2(0, 24, 0, 24)
-profile.Position = u2(0, 8, 0, 3)
-profile.BackgroundColor3 = rgb(30, 30, 40)
-profile.Image = avatarUrl
-profile.BorderSizePixel = 0
-corner(profile, 7)
-stroke(profile, THEME.Stroke, 1)
-profile.Parent = topBar
 
 local titleText = instance("TextLabel")
 titleText.Name = "Title"
-titleText.Position = u2(0, 38, 0, 0)
-titleText.Size = u2(0, 165, 0, 30)
+titleText.Position = u2(0, 8, 0, 0)
+titleText.Size = u2(0, 320, 0, 30)
 titleText.BackgroundTransparency = 1
 titleText.FontFace = F_TITLE
 titleText.TextSize = 15
@@ -457,23 +455,6 @@ titleText.TextColor3 = THEME.Text
 titleText.TextXAlignment = enum.TextXAlignment.Left
 titleText.Text = TITLE_BASE
 titleText.Parent = topBar
-
--- tag on the right side of the title
-local tag = instance("TextLabel")
-tag.Name = "Tag"
-tag.Position = u2(0, 206, 0, 7)
-tag.Size = u2(0, 42, 0, 16)
-tag.BackgroundColor3 = rgb(38, 38, 52)
-tag.FontFace = F_SMALL_BOLD
-tag.TextSize = 11
-tag.TextColor3 = THEME.Text
-tag.Text = "V2"
-tag.BorderSizePixel = 0
-corner(tag, 4)
-gradient(tag, rgb(46, 46, 64), rgb(26, 26, 37), 90)
-tagStroke = stroke(tag, THEME.Stroke, 1)
-tag.Parent = topBar
-table_insert(rainbowStrokes, { stroke = tagStroke, phase = 0.55 })
 
 local function topBtn(x, text, hoverColor)
         local b = instance("TextButton")
@@ -500,28 +481,6 @@ end
 local minBtn = topBtn(465, "-", rgb(72, 72, 98))
 local winBtn = topBtn(507, "☐", rgb(72, 72, 98))
 local closeBtn = topBtn(549, "X", rgb(202, 42, 42))
-
--- ------------------------------------------------ rainbow side rails
-local function makeRail(x, name)
-        local rail = instance("Frame")
-        rail.Name = name
-        rail.Position = u2(0, x, 0, 7)
-        rail.Size = u2(0, 4, 0, 289)
-        rail.BackgroundTransparency = 1
-        rail.Parent = main
-        for i = 0, 5 do
-                local seg = instance("Frame")
-                seg.Size = u2(1, 0, 1 / 6 + 0.004, 0)
-                seg.Position = u2(0, 0, i / 6, 0)
-                seg.BackgroundColor3 = THEME.Stroke
-                seg.BorderSizePixel = 0
-                seg.Parent = rail
-                table_insert(railSegments, seg)
-        end
-        return rail
-end
-makeRail(3, "LeftRail")
-makeRail(584, "RightRail")
 
 -- ------------------------------------------------ keyboard background
 bgFrame = instance("Frame")
@@ -780,19 +739,6 @@ local function makePill(x, w, label, isOn, onToggle)
         return pill, setState
 end
 
--- watermark
-local watermark = instance("TextLabel")
-watermark.Name = "Watermark"
-watermark.Position = u2(0, 448, 0, 3)
-watermark.Size = u2(0, 125, 0, 26)
-watermark.BackgroundTransparency = 1
-watermark.FontFace = F_SMALL_ITALIC
-watermark.TextSize = 11
-watermark.TextColor3 = THEME.TextDim
-watermark.TextXAlignment = enum.TextXAlignment.Right
-watermark.Text = "Ro-Netrium V2"
-watermark.Parent = bottomBar
-
 -- ------------------------------------------------ floating icon (minimized state)
 icon = instance("ImageButton")
 icon.Name = "FloatingIcon"
@@ -945,7 +891,7 @@ pickerTip.TextColor3 = rgb(120, 120, 140)
 pickerTip.TextWrapped = true
 pickerTip.TextXAlignment = enum.TextXAlignment.Left
 pickerTip.TextYAlignment = enum.TextYAlignment.Top
-pickerTip.Text = "Tip: floating keys are draggable and their positions are saved automatically. Hold to press, drag to move."
+pickerTip.Text = "Tip: floating keys can be dragged anywhere without limits and are saved automatically. Hold to press, drag to move. Tap the red X badge to delete."
 pickerTip.Parent = picker
 
 -- ------------------------------------------------ floating keys folder
@@ -1231,19 +1177,29 @@ createFloatingKey = function(name, display, isSym, pos)
         sc.Scale = 0
         sc.Parent = btn
 
+        -- close button lives OUTSIDE the key: a small red badge pinned to
+        -- the key's top-right corner (still follows the key when dragged)
         local closeBtn = instance("TextButton")
         closeBtn.Name = "Close"
-        closeBtn.Size = u2(0, 14, 0, 14)
-        closeBtn.Position = u2(1, -16, 0, 2)
+        closeBtn.AnchorPoint = v2(0.5, 0.5)
+        closeBtn.Size = u2(0, 18, 0, 18)
+        closeBtn.Position = u2(1, 2, 0, -2)
         closeBtn.BackgroundColor3 = rgb(200, 46, 46)
         closeBtn.FontFace = F_GLYPH
-        closeBtn.TextSize = 10
+        closeBtn.TextSize = 11
         closeBtn.TextColor3 = rgb(255, 255, 255)
         closeBtn.Text = "X"
         closeBtn.AutoButtonColor = false
         closeBtn.BorderSizePixel = 0
         closeBtn.ZIndex = 6
-        corner(closeBtn, 4)
+        corner(closeBtn, 9)
+        stroke(closeBtn, rgb(30, 30, 40), 1)
+        closeBtn.MouseEnter:Connect(function()
+                tween(closeBtn, 0.1, { BackgroundColor3 = rgb(232, 78, 66) })
+        end)
+        closeBtn.MouseLeave:Connect(function()
+                tween(closeBtn, 0.15, { BackgroundColor3 = rgb(200, 46, 46) })
+        end)
         closeBtn.Parent = btn
 
         local entry = { btn = btn, name = name, text = display or name, sym = isSym and true or false, scale = sc, stroke = st }
@@ -1282,7 +1238,8 @@ createFloatingKey = function(name, display, isSym, pos)
                                 smartRelease(entry.name, entry.sym)
                                 releaseVisual(btn)
                         else
-                                clampToScreen(btn)
+                                -- free placement: keep the key exactly where
+                                -- the user dropped it (no auto-return / clamp)
                                 queueSave()
                         end
                 end,
@@ -1388,14 +1345,6 @@ local function setRGB(on)
                 mainStroke.Transparency = 0
                 iconStroke.Color = THEME.Stroke
                 pickerStroke.Color = THEME.Stroke
-                tagStroke.Color = THEME.Stroke
-                local shades = {
-                        rgb(158, 0, 255), rgb(130, 30, 220), rgb(105, 0, 175),
-                        rgb(158, 0, 255), rgb(130, 30, 220), rgb(105, 0, 175),
-                }
-                for i, seg in ipairs(railSegments) do
-                        seg.BackgroundColor3 = shades[((i - 1) % 6) + 1]
-                end
                 for _, rsEntry in ipairs(rainbowStrokes) do
                         rsEntry.stroke.Color = rgb(255, 255, 255)
                 end
@@ -1672,12 +1621,12 @@ local function loadConfigApply(manual)
         end
 end
 
-local saveBtn = bottomBtn(320, 56, "Save", false)
+local saveBtn = bottomBtn(449, 56, "Save", false)
 saveBtn.MouseButton1Click:Connect(function()
         saveConfig(true)
 end)
 
-local loadBtn = bottomBtn(382, 56, "Load", false)
+local loadBtn = bottomBtn(511, 56, "Load", false)
 loadBtn.MouseButton1Click:Connect(function()
         loadConfigApply(true)
 end)
@@ -1697,10 +1646,6 @@ rainbowConn = rs.RenderStepped:Connect(function(dt)
                 mainStroke.Color = hsv(hue, 1, 1)
                 iconStroke.Color = hsv((hue + 0.5) % 1, 1, 1)
                 pickerStroke.Color = hsv((hue + 0.25) % 1, 1, 1)
-                tagStroke.Color = hsv((hue + 0.75) % 1, 1, 1)
-                for i = 1, #railSegments do
-                        railSegments[i].BackgroundColor3 = hsv((hue + ((i - 1) % 6) / 6) % 1, 1, 1)
-                end
                 strokeAcc = strokeAcc + dt
                 if strokeAcc >= 0.06 then
                         strokeAcc = 0
