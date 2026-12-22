@@ -18,6 +18,9 @@
              badge merah kecil menempel di pojok kanan-atas key
           7. Floating Key drag bebas tanpa batasan — tidak ada lagi
              auto-return ke tempat aman saat digeser terlalu ke atas
+          8. Drag Mini-Box / Floating Icon (hide/show) kini bebas tanpa
+             clamp — icon bisa diletakkan di mana saja, posisi tetap
+             tersimpan otomatis
         ---------------------------------------------------------------------
          FITUR V2 / V2 FEATURES:
           1. Kontrol mobile (joystick & tombol jump) TIDAK hilang lagi saat
@@ -1528,7 +1531,8 @@ dragify(icon, icon, {
                 if not moved then
                         showKeyboard()
                 else
-                        clampToScreen(icon)
+                        -- free placement: keep the mini-box exactly where
+                        -- the user dropped it (no auto-return / clamp)
                         queueSave()
                 end
         end,
